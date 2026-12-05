@@ -1,0 +1,27 @@
+databases:
+  - name: rubiks-world-db
+    plan: free
+    databaseName: rubiks_world
+    user: rubiks
+
+services:
+  - type: web
+    name: rubiks-world-api
+    runtime: python
+    plan: free
+    branch: backend
+    buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate --noinput
+    startCommand: daphne -b 0.0.0.0 -p $PORT core.asgi:application
+    healthCheckPath: /api/duels/rooms/
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.10
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DEBUG
+        value: "0"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: rubiks-world-db
+          property: connectionString
