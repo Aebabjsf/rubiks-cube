@@ -1,6 +1,21 @@
 import { useAuthStore } from '../store/authStore';
 
 let audioCtx: AudioContext | null = null;
+let cachedNoiseBuffer: AudioBuffer | null = null;
+
+function getNoiseBuffer(ctx: AudioContext): AudioBuffer {
+  if (cachedNoiseBuffer && cachedNoiseBuffer.sampleRate === ctx.sampleRate) {
+    return cachedNoiseBuffer;
+  }
+  const bufferSize = Math.floor(ctx.sampleRate * 0.022); // 22 мс
+  const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+  const output = noiseBuffer.getChannelData(0);
+  for (let i = 0; i < bufferSize; i++) {
+    output[i] = Math.random() * 2 - 1;
+  }
+  cachedNoiseBuffer = noiseBuffer;
+  return noiseBuffer;
+}
 
 /**
  * Инициализация и безопасное возобновление AudioContext
@@ -87,16 +102,9 @@ export function playCubeClick() {
     osc.start(now);
     osc.stop(now + 0.04);
 
-    // 2. Хруст/трение пластиковых граней (короткий шум через полосовой фильтр)
-    const bufferSize = Math.floor(ctx.sampleRate * 0.022); // 22 мс
-    const noiseBuffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const output = noiseBuffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      output[i] = Math.random() * 2 - 1;
-    }
-
+    // 2. Хруст/трение пластиковых граней (переиспользуемый буфер белого шума)
     const whiteNoise = ctx.createBufferSource();
-    whiteNoise.buffer = noiseBuffer;
+    whiteNoise.buffer = getNoiseBuffer(ctx);
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';

@@ -1,5 +1,5 @@
-import { Pyraminx } from '../components/Pyraminx';
-import { useState, useRef, useEffect, useMemo } from 'react';
+﻿import { Pyraminx } from '../components/Pyraminx';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import { Canvas } from '@react-three/fiber';
 import { ErrorBoundary } from '../ErrorBoundary';
@@ -102,6 +102,7 @@ function FlatSticker({ material, onPointerDown, colorHex, scale }: { material: T
     const paintColors = useCubeStore(state => state.paintColors);
     const paintSticker = useCubeStore(state => state.paintSticker);
     const puzzleType = useCubeStore(state => state.puzzleType);
+    const customColors = useAuthStore(state => state.user?.settings?.custom_colors);
 
     if (puzzleType === 'pyraminx') {
       return (
@@ -127,17 +128,19 @@ function FlatSticker({ material, onPointerDown, colorHex, scale }: { material: T
             const id = `${x}-${y}-${z}`;
             const color = isCenter ? face : (paintColors[`${id}-${face}`] || face);
             
-            let bgClass = (({ U: 'bg-[#F2D11F]', R: 'bg-[#D12A2A]', F: 'bg-[#199B35]', D: 'bg-[#EEEEEE]', L: 'bg-[#E86B0C]', B: 'bg-[#1B5FE3]' }) as any)[color] || "bg-white/20";
-            let customStyle = {};
-            if (puzzleType === 'mirror') {
-                customStyle = { backgroundColor: faceToMirrorColor(color) };
-                bgClass = '';
-            }
+            const defaultPaintHex: Record<string, string> = {
+              U: '#F2D11F', R: '#D12A2A', F: '#199B35',
+              D: '#EEEEEE', L: '#E86B0C', B: '#1B5FE3',
+            };
+            const resolvedColor = puzzleType === 'mirror'
+              ? faceToMirrorColor(color)
+              : ((customColors as Record<string, string> | undefined)?.[color] || defaultPaintHex[color] || '#555555');
+            const customStyle = { backgroundColor: resolvedColor };
 
             return (
               <div 
                 key={id} 
-                className={`w-6 h-6 sm:w-8 sm:h-8 md:w-10 md:h-10 rounded-sm cursor-pointer transition-transform hover:scale-110 active:scale-95 shadow-inner ${bgClass} ${isCenter && !is2x2 ? 'ring-2 ring-white/50 cursor-not-allowed' : ''}`}
+                className={`w-6 h-6 sm:w-8 sm:h-8 md:w-10 md:h-10 rounded-sm cursor-pointer transition-transform hover:scale-110 active:scale-95 shadow-inner ${isCenter && !is2x2 ? 'ring-2 ring-white/50 cursor-not-allowed' : ''}`}
                 style={customStyle}
                 onClick={() => (!isCenter || is2x2) && paintSticker(id, face)}
               />
@@ -174,7 +177,13 @@ function FlatSticker({ material, onPointerDown, colorHex, scale }: { material: T
   }
 
 
-function CubieMesh({ cubie }: { cubie: any }) {
+const mirrorBaseMaterial = new THREE.MeshStandardMaterial({ color: '#cccccc', roughness: 0.5, metalness: 0.8 });
+
+const X_OFFSETS: Record<string, number> = { '-1': 0.15, '0': 0, '1': 0.15 };
+const Y_OFFSETS: Record<string, number> = { '-1': 0.10, '0': 0, '1': 0.10 };
+const Z_OFFSETS: Record<string, number> = { '-1': 0.05, '0': 0, '1': 0.05 };
+
+const CubieMesh = React.memo(function CubieMesh({ cubie }: { cubie: any }) {
     const isPaintMode = useCubeStore(state => state.isPaintMode);
         const paintColors = useCubeStore(state => state.paintColors);
     const puzzleType = useCubeStore(state => state.puzzleType);
@@ -189,10 +198,6 @@ function CubieMesh({ cubie }: { cubie: any }) {
     const initY = cubie.initialPosition.y;
     const initZ = cubie.initialPosition.z;
     const isCorner = Math.abs(initX) === 1 && Math.abs(initY) === 1 && Math.abs(initZ) === 1;
-
-    const xOffsets: Record<string, number> = { '-1': 0.15, '0': 0, '1': 0.15 };
-    const yOffsets: Record<string, number> = { '-1': 0.10, '0': 0, '1': 0.10 };
-    const zOffsets: Record<string, number> = { '-1': 0.05, '0': 0, '1': 0.05 };
 
     const boxScale = isMirror ? [
       initX === 1 ? 1.3 : (initX === -1 ? 0.7 : 1.0),
@@ -209,10 +214,10 @@ function CubieMesh({ cubie }: { cubie: any }) {
     };
 
     const localOffset = useMemo(() => new THREE.Vector3(
-      isMirror ? xOffsets[initX.toString()] : 0,
-      isMirror ? yOffsets[initY.toString()] : 0,
-      isMirror ? zOffsets[initZ.toString()] : 0
-    ), [isMirror, initX, initY, initZ, xOffsets, yOffsets, zOffsets]);
+      isMirror ? X_OFFSETS[initX.toString()] : 0,
+      isMirror ? Y_OFFSETS[initY.toString()] : 0,
+      isMirror ? Z_OFFSETS[initZ.toString()] : 0
+    ), [isMirror, initX, initY, initZ]);
 
     useEffect(() => {
       isDirtyRef.current = true;
@@ -304,7 +309,8 @@ function CubieMesh({ cubie }: { cubie: any }) {
         else if (Math.abs(worldNormal.y) > 0.5) dragAxis = 'y';
         else if (Math.abs(worldNormal.z) > 0.5) dragAxis = 'z';
         
-        useCubeStore.getState().startDrag(dragAxis, 1, cubie.position, pt);
+        const faceSign: 1 | -1 = worldNormal[dragAxis] > 0 ? 1 : -1;
+        useCubeStore.getState().startDrag(dragAxis, faceSign, cubie.position, pt);
       }
     };
 
@@ -319,9 +325,8 @@ function CubieMesh({ cubie }: { cubie: any }) {
     return (
       <group ref={groupRef}>
         {isMirror ? (
-          <mesh>
+          <mesh material={mirrorBaseMaterial}>
             <boxGeometry args={actualBoxArgs as any} />
-            <meshStandardMaterial color="#cccccc" roughness={0.5} metalness={0.8} />
           </mesh>
         ) : (
           <RoundedBox args={actualBoxArgs as any} radius={0.05} smoothness={2} material={materials.base} />
@@ -346,7 +351,46 @@ function CubieMesh({ cubie }: { cubie: any }) {
         </group>
       </group>
     );
-  }
+  });
+
+function formatSimTime(ms: number) {
+  const mins = Math.floor(ms / 60000);
+  const secs = Math.floor((ms % 60000) / 1000);
+  const millis = Math.floor((ms % 1000) / 10);
+  return `${mins > 0 ? mins + ':' : ''}${secs.toString().padStart(2, '0')}.${millis.toString().padStart(2, '0')}`;
+}
+
+// Изолированный таймер: обновляет только свой DOM-элемент через rAF без ререндера 3D-сцены 100 раз/сек
+function SimulationTimerText({ startTime, isSolved, fallbackMs }: { startTime: number | null; isSolved: boolean; fallbackMs: number }) {
+  const spanRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    if (!startTime || isSolved) {
+      if (spanRef.current) {
+        spanRef.current.textContent = formatSimTime(fallbackMs);
+      }
+      return;
+    }
+    let rafId = 0;
+    const tick = () => {
+      if (spanRef.current) {
+        spanRef.current.textContent = formatSimTime(Date.now() - startTime);
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [startTime, isSolved, fallbackMs]);
+
+  return (
+    <span
+      ref={spanRef}
+      className={`text-2xl font-mono font-black ${startTime && !isSolved ? 'text-brand-900 dark:text-brand-50' : 'text-brand-900/50 dark:text-brand-50/50'}`}
+    >
+      {formatSimTime(fallbackMs)}
+    </span>
+  );
+}
 
 export function Simulation() {
   const requestRotate = useCubeStore(state => state.requestRotate);
@@ -441,11 +485,55 @@ export function Simulation() {
       } else {
         let solved = true;
         const idQuat = new THREE.Quaternion();
-        cubies.forEach(c => {
+        const activeCubies = puzzleType === '2x2'
+          ? cubies.filter(c => Math.abs(c.initialPosition.x) === 1 && Math.abs(c.initialPosition.y) === 1 && Math.abs(c.initialPosition.z) === 1)
+          : cubies;
+        activeCubies.forEach(c => {
           if (c.position.distanceTo(c.initialPosition) > 0.01) solved = false;
           const currQuat = new THREE.Quaternion().setFromEuler(c.rotation);
           if (Math.abs(currQuat.angleTo(idQuat)) > 0.01) solved = false;
         });
+
+        // Для 2x2 и повёрнутого 3x3 проверяем также однородность цветов на всех 6 гранях
+        if (!solved && puzzleType !== 'mirror') {
+          const faceDirs: { axis: 'x' | 'y' | 'z'; val: number }[] = [
+            { axis: 'y', val: 1 }, { axis: 'y', val: -1 },
+            { axis: 'x', val: 1 }, { axis: 'x', val: -1 },
+            { axis: 'z', val: 1 }, { axis: 'z', val: -1 },
+          ];
+          const normalMap: Record<string, THREE.Vector3> = {
+            R: new THREE.Vector3(1, 0, 0), L: new THREE.Vector3(-1, 0, 0),
+            U: new THREE.Vector3(0, 1, 0), D: new THREE.Vector3(0, -1, 0),
+            F: new THREE.Vector3(0, 0, 1), B: new THREE.Vector3(0, 0, -1),
+          };
+          const expectedCount = puzzleType === '2x2' ? 4 : 9;
+          const curNormal = new THREE.Vector3();
+          let colorSolved = true;
+          for (const face of faceDirs) {
+            const faceCubies = activeCubies.filter(c => Math.round(c.position[face.axis]) === face.val);
+            if (faceCubies.length !== expectedCount) { colorSolved = false; break; }
+            let targetColor: string | null = null;
+            for (const cubie of faceCubies) {
+              const stickers: string[] = [];
+              if (cubie.initialPosition.x === 1) stickers.push('R');
+              if (cubie.initialPosition.x === -1) stickers.push('L');
+              if (cubie.initialPosition.y === 1) stickers.push('U');
+              if (cubie.initialPosition.y === -1) stickers.push('D');
+              if (cubie.initialPosition.z === 1) stickers.push('F');
+              if (cubie.initialPosition.z === -1) stickers.push('B');
+              let facing: string | null = null;
+              for (const st of stickers) {
+                curNormal.copy(normalMap[st]).applyEuler(cubie.rotation);
+                if (Math.round(curNormal[face.axis]) === face.val) { facing = st; break; }
+              }
+              if (!facing) { colorSolved = false; break; }
+              if (targetColor === null) targetColor = facing;
+              else if (targetColor !== facing) { colorSolved = false; break; }
+            }
+            if (!colorSolved) break;
+          }
+          if (colorSolved) solved = true;
+        }
         currentIsSolved = solved;
         if (solved !== isSolved) {
           setIsSolved(solved);
@@ -464,28 +552,20 @@ export function Simulation() {
         return;
       }
   
-      if (currentMoveCount > 0 && !startTime && !currentIsSolved && solveFormula.length === 0) {
+      if (currentMoveCount > 0 && !startTime && !currentIsSolved && !isAutoSolving) {
         setStartTime(Date.now());
       }
-    }, [cubies, moveCount, pyrMoveCount, puzzleType, isPyrSolved, isSolved, startTime, solveFormula.length]);
+    }, [cubies, moveCount, pyrMoveCount, puzzleType, isPyrSolved, isSolved, startTime, isAutoSolving]);
   
-    // Timer loop
+    // Фиксируем итоговое время один раз при сборке (без 100 ререндеров в секунду)
     useEffect(() => {
       const currentIsSolved = puzzleType === 'pyraminx' ? isPyrSolved : isSolved;
-      if (startTime && !currentIsSolved) {
-        const interval = setInterval(() => {
-          setCurrentTime(Date.now() - startTime);
-        }, 10);
-        return () => clearInterval(interval);
+      if (startTime && currentIsSolved) {
+        setCurrentTime(Date.now() - startTime);
       }
     }, [startTime, isSolved, isPyrSolved, puzzleType]);
 
-  const formatTime = (ms: number) => {
-    const mins = Math.floor(ms / 60000);
-    const secs = Math.floor((ms % 60000) / 1000);
-    const millis = Math.floor((ms % 1000) / 10);
-    return `${mins > 0 ? mins + ':' : ''}${secs.toString().padStart(2, '0')}.${millis.toString().padStart(2, '0')}`;
-  };
+  const formatTime = formatSimTime;
 
   useEffect(() => {
     const timer = setTimeout(() => setIsLoading(false), 600);
@@ -551,9 +631,10 @@ export function Simulation() {
           dir = isPrime ? -1 : 1;
         }
         
-        setTimeout(() => {
+        const timer = setTimeout(() => {
           requestRotate(axisMap[base], valMap[base], dir);
         }, 150);
+        return () => clearTimeout(timer);
       }
     }
   }, [isAutoSolving, isAnimating, solveFormula, requestRotate]);
@@ -607,6 +688,7 @@ export function Simulation() {
         className="flex-grow relative rounded-3xl overflow-hidden bg-brand-900/5 dark:bg-brand-50/5 border border-brand-400/20 shadow-inner flex items-center justify-center min-h-[50vh] touch-none"
         onContextMenu={(e) => e.preventDefault()}
         onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         onPointerLeave={handlePointerUp}
       >
         {/* Neon Success Overlay */}
@@ -626,7 +708,7 @@ export function Simulation() {
               <div className="w-px bg-white/20"></div>
               <div className="text-center">
                 <p className="text-white/60 text-sm uppercase tracking-widest font-bold mb-1">Ходов</p>
-                <p className="text-3xl font-mono font-bold text-white shadow-green-500/50 drop-shadow-md">{moveCount}</p>
+                <p className="text-3xl font-mono font-bold text-white shadow-green-500/50 drop-shadow-md">{puzzleType === 'pyraminx' ? pyrMoveCount : moveCount}</p>
               </div>
             </div>
             <button 
@@ -652,13 +734,15 @@ export function Simulation() {
         <div className={`absolute top-6 left-1/2 -translate-x-1/2 z-10 flex gap-4 transition-all duration-1000 ${isLoading ? '-translate-y-20 opacity-0' : 'translate-y-0 opacity-100'}`}>
           <div className="bg-white/80 dark:bg-black/80 backdrop-blur-md px-6 py-2 rounded-2xl shadow-lg border border-brand-400/30 flex flex-col items-center min-w-[120px]">
             <span className="text-[10px] uppercase tracking-widest font-bold text-brand-500 dark:text-brand-400">Время</span>
-            <span className={`text-2xl font-mono font-black ${startTime && !isSolved ? 'text-brand-900 dark:text-brand-50' : 'text-brand-900/50 dark:text-brand-50/50'}`}>
-              {formatTime(currentTime)}
-            </span>
+            <SimulationTimerText
+              startTime={startTime}
+              isSolved={puzzleType === 'pyraminx' ? isPyrSolved : isSolved}
+              fallbackMs={currentTime}
+            />
           </div>
           <div className="bg-white/80 dark:bg-black/80 backdrop-blur-md px-6 py-2 rounded-2xl shadow-lg border border-brand-400/30 flex flex-col items-center min-w-[90px]">
             <span className="text-[10px] uppercase tracking-widest font-bold text-brand-500 dark:text-brand-400">Ходы</span>
-            <span className="text-2xl font-mono font-black text-brand-900 dark:text-brand-50">{moveCount}</span>
+            <span className="text-2xl font-mono font-black text-brand-900 dark:text-brand-50">{puzzleType === 'pyraminx' ? pyrMoveCount : moveCount}</span>
           </div>
         </div>
 
@@ -760,7 +844,7 @@ export function Simulation() {
                 }
               </span>
             </div>
-            <p className="pr-4 mb-1"><i className="fa-solid fa-cube text-brand-400 mr-2"></i><b>Зажать колесико (или ЛКМ по фону):</b> свободное вращение камеры во все стороны</p>
+            <p className="pr-4 mb-1"><i className="fa-solid fa-cube text-brand-400 mr-2"></i><b>Зажать ПКМ или колёсико:</b> свободное вращение камеры во все стороны</p>
             <p className="mb-1"><i className="fa-regular fa-hand-pointer text-brand-400 mr-2"></i><b>ЛКМ по наклейке:</b> потяните чтобы вращать грань</p>
             {puzzleType === 'pyraminx' ? (
               <p className="mt-2 text-xs opacity-80 border-t border-brand-500/30 pt-2">
@@ -779,7 +863,7 @@ export function Simulation() {
               <button 
                 onClick={() => setShowSettings(true)}
                 className="w-10 h-10 bg-white/70 dark:bg-black/70 backdrop-blur-md rounded-full shadow-lg border border-brand-400/20 flex items-center justify-center hover:scale-105 transition-all text-brand-900 dark:text-brand-50"
-                title="��������� ����������"
+                title="Настройки управления"
               >
                 <i className="fa-solid fa-gear"></i>
               </button>
@@ -797,7 +881,7 @@ export function Simulation() {
 
       {/* Модальное окно настроек */}
       {showSettings && (
-        <div className="absolute inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
           <div className="bg-brand-900 border border-brand-400/30 rounded-2xl p-6 shadow-2xl max-w-sm w-full animate-in fade-in zoom-in-95">
             <div className="flex justify-between items-center mb-6">
               <h2 className="text-xl font-bold text-brand-50"><i className="fa-solid fa-keyboard mr-2 text-brand-400"></i>Управление</h2>
@@ -900,19 +984,22 @@ export function Simulation() {
             </div>
             <div className="grid grid-cols-3 gap-3">
                 {Object.entries({
-                U: { name: 'Желтый', color: 'bg-[#F2D11F]' },
-                D: { name: 'Белый', color: 'bg-[#EEEEEE]' },
-                F: { name: 'Зеленый', color: 'bg-[#199B35]' },
-                B: { name: 'Синий', color: 'bg-[#1B5FE3]' },
-                R: { name: 'Красный', color: 'bg-[#D12A2A]' },
-                L: { name: 'Оранжевый', color: 'bg-[#E86B0C]' }
+                  U: { name: 'Верх (U)', fallback: '#F2D11F' },
+                  D: { name: 'Низ (D)', fallback: '#EEEEEE' },
+                  F: { name: 'Перед (F)', fallback: '#199B35' },
+                  B: { name: 'Зад (B)', fallback: '#1B5FE3' },
+                  R: { name: 'Право (R)', fallback: '#D12A2A' },
+                  L: { name: 'Лево (L)', fallback: '#E86B0C' }
                 }).map(([key, data]) => {
+                  const userColors = useAuthStore.getState().user?.settings?.custom_colors as Record<string, string> | undefined;
+                  const hex = userColors?.[key] || data.fallback;
                   return (
                   <button
                     key={key}
                     onClick={() => setActivePaintColor(key as any)}
-                    className={`h-12 w-full rounded-xl border-2 transition-all shadow-sm flex items-center justify-center ${data.color} ${activePaintColor === key ? 'border-brand-400 scale-110 z-10 shadow-brand-400/50 ring-4 ring-brand-400/20' : 'border-black/20 hover:scale-105'}`}
-                title={`Цвет: ${data.name}`}
+                    style={{ backgroundColor: hex }}
+                    className={`h-12 w-full rounded-xl border-2 transition-all shadow-sm flex items-center justify-center ${activePaintColor === key ? 'border-brand-400 scale-110 z-10 shadow-brand-400/50 ring-4 ring-brand-400/20' : 'border-black/20 hover:scale-105'}`}
+                    title={`Грань: ${data.name}`}
                   >
                   </button>
                 )})}
@@ -990,7 +1077,7 @@ export function Simulation() {
               disabled={isAnimating || isAutoSolving || (puzzleType === 'pyraminx' ? isPyrSolved : isSolved)}
               className="w-full bg-gradient-to-r from-brand-400 to-[#A6609E] hover:from-brand-300 hover:to-brand-400 text-brand-900 py-3 rounded-2xl font-bold transition-all active:scale-95 shadow-md flex items-center justify-center gap-2 disabled:opacity-50 border border-brand-400/50"
             >
-              <i className={`fa-solid ${isAutoSolving ? 'Сборка...' : 'Автоматическая сборка'}`}></i> 
+              <i className={`fa-solid ${isAutoSolving ? 'fa-spinner fa-spin' : 'fa-wand-magic-sparkles'}`}></i> 
               {isAutoSolving ? 'Сборка...' : 'Автоматическая сборка'}
             </button>
           )}

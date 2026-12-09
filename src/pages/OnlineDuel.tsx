@@ -76,6 +76,7 @@ export function OnlineDuel() {
   const [searchParams] = useSearchParams();
 
   const user = useAuthStore(state => state.user);
+  const tokens = useAuthStore(state => state.tokens);
   const randomSuffix = useRef(Math.floor(100 + Math.random() * 900));
   const defaultPlayerName = user?.profile?.nickname || user?.username || `Спидкубер #${randomSuffix.current}`;
 
@@ -84,6 +85,8 @@ export function OnlineDuel() {
   const [roomCodeInput, setRoomCodeInput] = useState('');
   const [currentRoomCode, setCurrentRoomCode] = useState('');
   const [playerName, setPlayerName] = useState(defaultPlayerName);
+  const playerNameRef = useRef(playerName);
+  playerNameRef.current = playerName;
   
   // Данные комнат с сервера
   const [activeRooms, setActiveRooms] = useState<any[]>([]);
@@ -105,6 +108,7 @@ export function OnlineDuel() {
   const [isMatchRunning, setIsMatchRunning] = useState(false);
   const [myReady, setMyReady] = useState(false);
   const [myTime, setMyTime] = useState(0);
+  const [opponentLiveTime, setOpponentLiveTime] = useState(0);
   const [myMoves, setMyMoves] = useState(0);
   const [myFinished, setMyFinished] = useState(false);
 
@@ -165,22 +169,26 @@ export function OnlineDuel() {
   } | null>(null);
 
   const socketClientRef = useRef<DuelSocketClient | null>(null);
-  const timerIntervalRef = useRef<any>(null);
+  const timerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const countdownIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const wsTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const startTimeRef = useRef<number>(0);
 
   // Загрузка открытых комнат, истории матчей и таблицы лидеров
-  const fetchLobbyData = useCallback(async () => {
+  const fetchLobbyData = useCallback(async (includeLeaderboard = true) => {
+    if (typeof document !== 'undefined' && document.hidden) return;
     try {
-      const [roomsRes, lbRes] = await Promise.all([
-        fetch(`${API_BASE_URL}/duels/rooms/`),
-        fetch(`${API_BASE_URL}/duels/leaderboard/`),
-      ]);
-      if (roomsRes.ok) {
+      const requests: Promise<Response>[] = [fetch(`${API_BASE_URL}/duels/rooms/`)];
+      if (includeLeaderboard) {
+        requests.push(fetch(`${API_BASE_URL}/duels/leaderboard/`));
+      }
+      const [roomsRes, lbRes] = await Promise.all(requests);
+      if (roomsRes?.ok) {
         const data = await roomsRes.json();
         setActiveRooms(data.active_rooms || []);
         setRecentMatches(data.recent_matches || []);
       }
-      if (lbRes.ok) {
+      if (lbRes?.ok) {
         const lbData = await lbRes.json();
         setLeaderboard(lbData.leaderboard || []);
       }
@@ -191,11 +199,11 @@ export function OnlineDuel() {
 
   useEffect(() => {
     if (!inRoom) {
-      fetchLobbyData();
-      const interval = setInterval(fetchLobbyData, 5000);
+      fetchLobbyData(true);
+      const interval = setInterval(() => fetchLobbyData(lobbyTab === 'leaderboard'), 5000);
       return () => clearInterval(interval);
     }
-  }, [inRoom, fetchLobbyData]);
+  }, [inRoom, lobbyTab, fetchLobbyData]);
 
   // Выход из комнаты
   const leaveRoom = useCallback(() => {
@@ -203,8 +211,10 @@ export function OnlineDuel() {
       socketClientRef.current.disconnect();
       socketClientRef.current = null;
     }
-    clearInterval(timerIntervalRef.current);
-    clearInterval(botIntervalRef.current);
+    if (timerIntervalRef.current) { clearInterval(timerIntervalRef.current); timerIntervalRef.current = null; }
+    if (botIntervalRef.current) { clearInterval(botIntervalRef.current); botIntervalRef.current = null; }
+    if (countdownIntervalRef.current) { clearInterval(countdownIntervalRef.current); countdownIntervalRef.current = null; }
+    if (wsTimeoutRef.current) { clearTimeout(wsTimeoutRef.current); wsTimeoutRef.current = null; }
     setInRoom(false);
     setCurrentRoomCode('');
     setRoomState(null);
@@ -216,12 +226,20 @@ export function OnlineDuel() {
     setMyReady(false);
     setResultModal(null);
     setMyTime(0);
+    setOpponentLiveTime(0);
     setMyMoves(0);
     setBotState(null);
     setOpponentMove(null);
     setOpponentTurn(null);
     setIsOfflineBotMode(false);
   }, []);
+
+  // Очищаем WebSocket и все таймеры при размонтировании страницы
+  useEffect(() => {
+    return () => {
+      leaveRoom();
+    };
+  }, [leaveRoom]);
 
   // Подключение к WebSocket комнате
   const joinRoom = useCallback((code: string) => {
@@ -243,9 +261,13 @@ export function OnlineDuel() {
       },
       onJoinedSuccess: (data) => {
         setPlayerName(data.assigned_name);
+        playerNameRef.current = data.assigned_name;
         if (data.my_id) {
           myPlayerIdRef.current = data.my_id;
         }
+      },
+      onRoomFull: () => {
+        setWsFailed(true);
       },
       onRoomState: (state) => {
         setRoomState(state);
@@ -263,6 +285,9 @@ export function OnlineDuel() {
         startCountdownRef.current(data.countdown);
       },
       onOpponentProgress: (data) => {
+        // Игнорируем собственное эхо, чтобы наши ходы не крутили 3D-кубик соперника
+        if (data.sender === playerNameRef.current) return;
+
         setRoomState(prev => {
           if (!prev) return null;
           return {
@@ -282,23 +307,30 @@ export function OnlineDuel() {
           setOpponentMove(data.move);
         }
       },
+      onPlayerLeft: (data) => {
+        setRoomState(data.room_state);
+      },
       onPlayerFinished: (data) => {
+        const myCurrentName = playerNameRef.current;
         setRoomState(data.room_state);
         if (data.is_winner) {
           playVictorySound();
         }
-        if (data.player_name === playerName) {
+        if (data.player_name === myCurrentName) {
           setMyFinished(true);
-          clearInterval(timerIntervalRef.current);
         }
         if (data.all_finished) {
-          const opponent = data.room_state.players.find(p => p.name !== playerName);
+          if (timerIntervalRef.current) {
+            clearInterval(timerIntervalRef.current);
+            timerIntervalRef.current = null;
+          }
+          const opponent = data.room_state.players.find(p => p.name !== myCurrentName);
           
           let myEloInfo: any = null;
           if (data.elo_updates) {
-            if (data.elo_updates.p1.name === playerName) {
+            if (data.elo_updates.p1.name === myCurrentName) {
               myEloInfo = data.elo_updates.p1;
-            } else if (data.elo_updates.p2.name === playerName) {
+            } else if (data.elo_updates.p2.name === myCurrentName) {
               myEloInfo = data.elo_updates.p2;
             }
           }
@@ -306,16 +338,18 @@ export function OnlineDuel() {
           const curTime = myTimeRef.current;
           const curMoves = myMovesRef.current;
           const fallbackTps = Number((curMoves / Math.max(curTime, 0.1)).toFixed(2));
+          // Обновляем профиль пользователя и лидерборд с сервера
+          useAuthStore.getState().fetchMe();
           setResultModal({
             winner: data.winner,
-            isWinner: data.winner === playerName,
-            myTime: data.player_name === playerName ? data.time : curTime,
+            isWinner: data.winner === myCurrentName,
+            myTime: data.player_name === myCurrentName ? data.time : curTime,
             opponentTime: opponent ? opponent.time : null,
-            myMoves: data.player_name === playerName ? data.moves : curMoves,
+            myMoves: data.player_name === myCurrentName ? data.moves : curMoves,
             opponentMoves: opponent ? opponent.moves : 0,
-            eloDelta: myEloInfo ? myEloInfo.delta : (data.winner === playerName ? 22 : -16),
-            myNewElo: myEloInfo ? myEloInfo.elo_after : (user?.profile?.elo_rating || 1200) + (data.winner === playerName ? 22 : -16),
-            verification: data.verification || {
+            eloDelta: myEloInfo ? myEloInfo.delta : (data.winner === myCurrentName ? 22 : -16),
+            myNewElo: myEloInfo ? myEloInfo.elo_after : (user?.profile?.elo_rating || 1200) + (data.winner === myCurrentName ? 22 : -16),
+            verification: myEloInfo?.verification || data.verification || {
               verified: fallbackTps <= 16.0 && curTime >= 2.5,
               status: fallbackTps > 16.0 ? 'SUSPICIOUS_TPS' : 'VERIFIED',
               tps: fallbackTps,
@@ -334,8 +368,9 @@ export function OnlineDuel() {
         setMyMoves(0);
         setOpponentMove(null);
         setOpponentTurn(null);
-        clearInterval(timerIntervalRef.current);
-        clearInterval(botIntervalRef.current);
+        if (timerIntervalRef.current) { clearInterval(timerIntervalRef.current); timerIntervalRef.current = null; }
+        if (botIntervalRef.current) { clearInterval(botIntervalRef.current); botIntervalRef.current = null; }
+        if (countdownIntervalRef.current) { clearInterval(countdownIntervalRef.current); countdownIntervalRef.current = null; }
         if (botStateRef.current) {
           setBotState(prev => prev ? { ...prev, ready: true, finished: false, time: null, moves: 0, currentMove: null } : null);
         }
@@ -352,17 +387,17 @@ export function OnlineDuel() {
       }
     });
 
-    client.connect(playerName);
+    client.connect(playerNameRef.current, tokens?.access);
     socketClientRef.current = client;
 
     // Таймаут проверки соединения: если за 2.5 секунды WS не подключился, ставим флаг wsFailed
-    setTimeout(() => {
+    wsTimeoutRef.current = setTimeout(() => {
       setIsWsConnected(prev => {
         if (!prev) setWsFailed(true);
         return prev;
       });
     }, 2500);
-  }, [leaveRoom, playerName, user]);
+  }, [leaveRoom, user, tokens]);
 
   // Проверка параметров URL на наличие кода комнаты (#/online?room=ABC123 или ?room=ABC123)
   useEffect(() => {
@@ -412,15 +447,26 @@ export function OnlineDuel() {
     setMyFinished(false);
     setMyMoves(0);
     setMyTime(0);
+    setOpponentLiveTime(0);
     setOpponentMove(null);
     setOpponentTurn(null);
     startTimeRef.current = Date.now();
 
-    clearInterval(timerIntervalRef.current);
+    if (timerIntervalRef.current) clearInterval(timerIntervalRef.current);
     timerIntervalRef.current = setInterval(() => {
       const elapsed = (Date.now() - startTimeRef.current) / 1000;
-      setMyTime(elapsed);
-    }, 75);
+      if (!myFinishedRef.current) {
+        setMyTime(elapsed);
+      }
+      const oppFinished = Boolean(botStateRef.current?.finished) || Boolean(
+        roomStateRef.current?.players.some(
+          p => ((myPlayerIdRef.current && p.id !== myPlayerIdRef.current) || p.name !== playerNameRef.current) && p.finished
+        )
+      );
+      if (!oppFinished) {
+        setOpponentLiveTime(elapsed);
+      }
+    }, 50);
 
     // Запуск сборки кубика ботом (если соперник — бот)
     const isBotMatch = Boolean(botStateRef.current) || 
@@ -483,32 +529,33 @@ export function OnlineDuel() {
               currentMove: null,
             }));
 
-            if (socketClientRef.current) {
+            if (socketClientRef.current && !isOfflineBotModeRef.current) {
+              // Сервер сам рассчитает реальный Elo и вернёт player_finished (all_finished: true)
               socketClientRef.current.sendBotFinish(finalBotTime, totalMoves);
+            } else {
+              // Оффлайн-режим: показываем локальную модалку
+              setMyFinished(currentMyFinished => {
+                if (!currentMyFinished) {
+                  setResultModal(curr => curr || {
+                    winner: 'Бот Speedy3x3 (AI)',
+                    isWinner: false,
+                    myTime: (Date.now() - startTimeRef.current) / 1000,
+                    opponentTime: finalBotTime,
+                    myMoves: myMovesRef.current,
+                    opponentMoves: totalMoves,
+                    eloDelta: -16,
+                    myNewElo: Math.max(100, (user?.profile?.elo_rating || 1200) - 16),
+                    verification: {
+                      verified: true,
+                      status: 'VERIFIED',
+                      tps: Number((totalMoves / finalBotTime).toFixed(2)),
+                      details: 'Сборка AI-бота верифицирована (WCA Reverse Solver)'
+                    }
+                  });
+                }
+                return currentMyFinished;
+              });
             }
-
-            // Если игрок еще не закончил, бот побеждает
-            setMyFinished(currentMyFinished => {
-              if (!currentMyFinished) {
-                setResultModal(curr => curr || {
-                  winner: 'Бот Speedy3x3 (AI)',
-                  isWinner: false,
-                  myTime: (Date.now() - startTimeRef.current) / 1000,
-                  opponentTime: finalBotTime,
-                  myMoves: myMovesRef.current,
-                  opponentMoves: totalMoves,
-                  eloDelta: -16,
-                  myNewElo: Math.max(100, (user?.profile?.elo_rating || 1200) - 16),
-                  verification: {
-                    verified: true,
-                    status: 'VERIFIED',
-                    tps: Number((totalMoves / finalBotTime).toFixed(2)),
-                    details: 'Сборка AI-бота верифицирована (WCA Reverse Solver)'
-                  }
-                });
-              }
-              return currentMyFinished;
-            });
           }, 120);
         }
       }, stepIntervalMs);
@@ -519,17 +566,24 @@ export function OnlineDuel() {
 
   // Обратный отсчет перед стартом
   const startCountdown = useCallback((count: number) => {
+    if (countdownIntervalRef.current) {
+      clearInterval(countdownIntervalRef.current);
+      countdownIntervalRef.current = null;
+    }
     setCountdown(count);
     let current = count;
     playCubeClick();
 
-    const interval = setInterval(() => {
+    countdownIntervalRef.current = setInterval(() => {
       current -= 1;
       if (current > 0) {
         setCountdown(current);
         playCubeClick();
       } else {
-        clearInterval(interval);
+        if (countdownIntervalRef.current) {
+          clearInterval(countdownIntervalRef.current);
+          countdownIntervalRef.current = null;
+        }
         setCountdown(null);
         startMatchRef.current();
       }
@@ -554,54 +608,73 @@ export function OnlineDuel() {
       }
     : (serverOpponent || botState);
 
-  // Ход игрока (вручную или через 3D кубик)
+  const activeOpponentRef = useRef(activeOpponent);
+  activeOpponentRef.current = activeOpponent;
+
+  // Ход игрока (читаем refs, чтобы не ломать React.memo у DuelCubeCanvas 20 раз в секунду)
   const handlePlayerMove = useCallback((customMoveCount?: number, moveNotation?: string) => {
-    if (!isMatchRunning || myFinished) return;
-    const newMoves = customMoveCount !== undefined ? customMoveCount : myMoves + 1;
+    if (!isMatchRunning || myFinishedRef.current) return;
+    const newMoves = customMoveCount !== undefined ? customMoveCount : myMovesRef.current + 1;
+    myMovesRef.current = newMoves;
     setMyMoves(newMoves);
 
     if (socketClientRef.current && isWsConnected) {
-      socketClientRef.current.sendProgress(newMoves, myTime, moveNotation);
+      socketClientRef.current.sendProgress(newMoves, myTimeRef.current, moveNotation);
     }
-  }, [isMatchRunning, myFinished, myMoves, myTime, isWsConnected]);
+  }, [isMatchRunning, isWsConnected]);
 
   // Завершение сборки игроком (автоматически при сборке 3D кубика)
   const handlePlayerFinish = useCallback(() => {
-    if (!isMatchRunning || myFinished) return;
-    clearInterval(timerIntervalRef.current);
+    if (!isMatchRunning || myFinishedRef.current) return;
     setMyFinished(true);
+    myFinishedRef.current = true;
     playVictorySound();
 
+    const finalTime = myTimeRef.current;
+    const finalMoves = myMovesRef.current;
+
     if (socketClientRef.current && isWsConnected) {
-      socketClientRef.current.sendFinish(myTime, myMoves);
+      if (botIntervalRef.current) {
+        clearInterval(botIntervalRef.current);
+        botIntervalRef.current = null;
+      }
+      socketClientRef.current.sendFinish(finalTime, finalMoves);
     } else {
       // Оффлайн режим
-      const opponentTime = activeOpponent?.time ?? null;
-      const isWinner = opponentTime === null || myTime < opponentTime;
-      clearInterval(botIntervalRef.current);
-      const tps = Number((myMoves / Math.max(myTime, 0.1)).toFixed(2));
+      if (timerIntervalRef.current) {
+        clearInterval(timerIntervalRef.current);
+        timerIntervalRef.current = null;
+      }
+      const opp = activeOpponentRef.current;
+      const opponentTime = opp?.time ?? null;
+      const isWinner = opponentTime === null || finalTime < opponentTime;
+      if (botIntervalRef.current) {
+        clearInterval(botIntervalRef.current);
+        botIntervalRef.current = null;
+      }
+      const tps = Number((finalMoves / Math.max(finalTime, 0.1)).toFixed(2));
       const delta = isWinner ? 22 : -15;
       const curElo = user?.profile?.elo_rating || 1200;
       setResultModal({
-        winner: isWinner ? playerName : (activeOpponent?.name || 'Соперник'),
+        winner: isWinner ? playerNameRef.current : (opp?.name || 'Соперник'),
         isWinner,
-        myTime,
+        myTime: finalTime,
         opponentTime,
-        myMoves,
-        opponentMoves: activeOpponent?.moves || 0,
+        myMoves: finalMoves,
+        opponentMoves: opp?.moves || 0,
         eloDelta: delta,
         myNewElo: Math.max(100, curElo + delta),
         verification: {
-          verified: tps <= 16.0 && myTime >= 2.5,
-          status: tps > 16.0 ? 'SUSPICIOUS_TPS' : (myTime < 2.5 ? 'IMPOSSIBLE_TIME' : 'VERIFIED'),
+          verified: tps <= 16.0 && finalTime >= 2.5,
+          status: tps > 16.0 ? 'SUSPICIOUS_TPS' : (finalTime < 2.5 ? 'IMPOSSIBLE_TIME' : 'VERIFIED'),
           tps,
-          details: tps <= 16.0 && myTime >= 2.5 
+          details: tps <= 16.0 && finalTime >= 2.5 
             ? `Сборка верифицирована античитом WCA (TPS: ${tps})` 
             : `Отклонено античитом: нереалистичный TPS ${tps}`
         }
       });
     }
-  }, [isMatchRunning, myFinished, myTime, myMoves, isWsConnected, activeOpponent, playerName, user]);
+  }, [isMatchRunning, isWsConnected, user]);
 
   // Нажатие кнопки "Я ГОТОВ К БИТВЕ!"
   const handleToggleReady = () => {
@@ -620,10 +693,12 @@ export function OnlineDuel() {
     setMyReady(false);
     setIsMatchRunning(false);
     setMyTime(0);
+    setOpponentLiveTime(0);
     setMyMoves(0);
     setOpponentMove(null);
-    clearInterval(timerIntervalRef.current);
-    clearInterval(botIntervalRef.current);
+    if (timerIntervalRef.current) { clearInterval(timerIntervalRef.current); timerIntervalRef.current = null; }
+    if (botIntervalRef.current) { clearInterval(botIntervalRef.current); botIntervalRef.current = null; }
+    if (countdownIntervalRef.current) { clearInterval(countdownIntervalRef.current); countdownIntervalRef.current = null; }
     setDisplayScramble(generateClientWcaScramble());
 
     if (botState) {
@@ -635,18 +710,35 @@ export function OnlineDuel() {
     }
   };
 
-  const copyRoomCode = () => {
-    navigator.clipboard.writeText(currentRoomCode);
+  const copyToClipboard = (text: string) => {
+    if (navigator.clipboard && window.isSecureContext) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    } else {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      try {
+        document.execCommand('copy');
+      } catch {
+        // Игнорируем, если браузер запретил копирование
+      }
+      document.body.removeChild(textarea);
+    }
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  };
+
+  const copyRoomCode = () => {
+    copyToClipboard(currentRoomCode);
   };
 
   const copyRoomUrl = () => {
     const origin = window.location.origin;
     const url = `${origin}/#/online?room=${currentRoomCode}`;
-    navigator.clipboard.writeText(url);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    copyToClipboard(url);
   };
 
 
@@ -681,7 +773,7 @@ export function OnlineDuel() {
           {/* Панель создания и входа */}
           <div className="w-full grid grid-cols-1 md:grid-cols-2 gap-6 mb-12">
             {/* Создание комнаты */}
-            <div className="p-8 rounded-3xl bg-[#161022]/90 border border-brand-400/20 shadow-xl flex flex-col justify-between">
+            <div className="p-8 rounded-3xl bg-white/90 dark:bg-[#161022]/90 border border-brand-400/20 shadow-xl flex flex-col justify-between">
               <div>
                 <div className="w-12 h-12 rounded-2xl bg-brand-500/20 border border-brand-500/40 flex items-center justify-center text-brand-400 mb-4">
                   <Flame className="w-6 h-6 text-brand-400" />
@@ -713,7 +805,7 @@ export function OnlineDuel() {
             </div>
 
             {/* Подключение по коду */}
-            <div className="p-8 rounded-3xl bg-[#161022]/90 border border-brand-400/20 shadow-xl flex flex-col justify-between">
+            <div className="p-8 rounded-3xl bg-white/90 dark:bg-[#161022]/90 border border-brand-400/20 shadow-xl flex flex-col justify-between">
               <div>
                 <div className="w-12 h-12 rounded-2xl bg-brand-500/20 border border-brand-500/40 flex items-center justify-center text-brand-400 mb-4">
                   <Users className="w-6 h-6 text-brand-400" />
@@ -734,7 +826,7 @@ export function OnlineDuel() {
                     placeholder="Например: CUBE99"
                     value={roomCodeInput}
                     onChange={e => setRoomCodeInput(e.target.value.toUpperCase())}
-                    className="flex-1 px-4 py-2.5 rounded-xl bg-brand-400/10 dark:bg-black/30 border border-brand-400/20 text-sm font-mono uppercase focus:outline-none focus:border-brand-400 text-brand-900 dark:text-white"
+                    className="flex-1 min-w-0 px-4 py-2.5 rounded-xl bg-brand-400/10 dark:bg-black/30 border border-brand-400/20 text-sm font-mono uppercase focus:outline-none focus:border-brand-400 text-brand-900 dark:text-white"
                   />
                   <button
                     onClick={() => joinRoom(roomCodeInput)}
@@ -750,7 +842,7 @@ export function OnlineDuel() {
           </div>
 
           {/* Переключатель вкладок лобби: Комнаты / Таблица лидеров Elo */}
-          <div className="w-full flex items-center justify-center gap-3 mb-8">
+          <div className="w-full flex flex-wrap items-center justify-center gap-3 mb-8">
             <button
               onClick={() => setLobbyTab('rooms')}
               className={`px-5 py-2.5 rounded-2xl font-black text-xs sm:text-sm flex items-center gap-2 transition-all cursor-pointer ${
@@ -859,11 +951,20 @@ export function OnlineDuel() {
                         </div>
                         <div className="text-right">
                           <span className="font-mono text-[11px] text-brand-800/60 dark:text-brand-100/60 block">
-                            {m.p1_time ? `${m.p1_time.toFixed(2)}s` : ''}
+                            {(() => {
+                              const winTime = m.winner === m.p2 ? m.p2_time : m.p1_time;
+                              const fallbackTime = m.p1_time ?? m.p2_time;
+                              const t = winTime ?? fallbackTime;
+                              return t ? `${t.toFixed(2)}s` : '—';
+                            })()}
                           </span>
-                          <span className="text-[10px] text-emerald-400 font-mono flex items-center gap-1 justify-end">
+                          <span className={`text-[10px] font-mono flex items-center gap-1 justify-end ${
+                            !m.verification_status || m.verification_status === 'VERIFIED'
+                              ? 'text-emerald-400'
+                              : 'text-amber-400'
+                          }`}>
                             <ShieldCheck className="w-3 h-3" />
-                            Clean
+                            {!m.verification_status || m.verification_status === 'VERIFIED' ? 'Clean' : m.verification_status}
                           </span>
                         </div>
                       </div>
@@ -874,7 +975,7 @@ export function OnlineDuel() {
             </div>
           ) : (
             /* Таблица лидеров Elo Рейтинга */
-            <div className="w-full p-6 sm:p-8 rounded-3xl bg-[#161022]/95 border border-brand-400/20 shadow-2xl">
+            <div className="w-full p-6 sm:p-8 rounded-3xl bg-white/95 dark:bg-[#161022]/95 border border-brand-400/20 shadow-2xl">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
                 <div>
                   <h3 className="font-black text-xl text-brand-900 dark:text-white flex items-center gap-2">
@@ -1027,7 +1128,7 @@ export function OnlineDuel() {
           )}
 
           {/* Верхняя статусная панель комнаты */}
-          <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-3xl bg-[#161022]/95 border border-brand-400/20 shadow-lg">
+          <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-3xl bg-white/95 dark:bg-[#161022]/95 border border-brand-400/20 shadow-lg">
             <div className="flex flex-wrap items-center gap-3">
               <div className="px-3.5 py-1.5 rounded-xl bg-brand-500/20 border border-brand-400/30 flex items-center gap-2">
                 <span className="text-xs font-bold text-brand-700 dark:text-brand-300">КОД ДУЭЛИ:</span>
@@ -1074,7 +1175,7 @@ export function OnlineDuel() {
           </div>
 
           {/* Общий WCA Скрамбл */}
-          <div className="p-6 rounded-3xl bg-[#161022]/80 border border-brand-400/20 text-center shadow-lg">
+          <div className="p-6 rounded-3xl bg-white/85 dark:bg-[#161022]/80 border border-brand-400/20 text-center shadow-lg">
             <span className="text-[11px] font-bold text-brand-800/60 dark:text-brand-100/60 uppercase tracking-widest block mb-2">
               Официальный WCA Скрамбл матча:
             </span>
@@ -1086,7 +1187,7 @@ export function OnlineDuel() {
           {/* Арена: 2 Игрока друг напротив друга */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 relative">
             {/* Левая сторона: ВЫ */}
-            <div className="p-6 rounded-3xl bg-[#161022]/95 border border-brand-400/30 flex flex-col justify-between relative overflow-hidden shadow-2xl">
+            <div className="p-6 rounded-3xl bg-white/95 dark:bg-[#161022]/95 border border-brand-400/30 flex flex-col justify-between relative overflow-hidden shadow-2xl">
               <div className="flex justify-between items-start mb-4">
                 <div>
                   <span className="text-xs font-bold text-brand-400 uppercase tracking-wider block">Вы</span>
@@ -1167,7 +1268,7 @@ export function OnlineDuel() {
             </div>
 
             {/* Правая сторона: СОПЕРНИК */}
-            <div className="p-6 rounded-3xl bg-[#161022]/95 border border-brand-400/20 flex flex-col justify-between relative overflow-hidden shadow-2xl">
+            <div className="p-6 rounded-3xl bg-white/95 dark:bg-[#161022]/95 border border-brand-400/20 flex flex-col justify-between relative overflow-hidden shadow-2xl">
               <div className="flex justify-between items-start mb-4">
                 <div>
                   <span className="text-xs font-bold text-amber-500 uppercase tracking-wider block">Соперник</span>
@@ -1193,7 +1294,11 @@ export function OnlineDuel() {
                     Время соперника
                   </span>
                   <div className="font-mono font-black text-3xl sm:text-4xl text-brand-900/70 dark:text-white/70">
-                    {activeOpponent?.time ? activeOpponent.time.toFixed(2) : isMatchRunning ? '...' : '0.00'}
+                    {activeOpponent?.finished && activeOpponent.time !== null
+                      ? activeOpponent.time.toFixed(2)
+                      : isMatchRunning
+                        ? opponentLiveTime.toFixed(2)
+                        : '0.00'}
                     <span className="text-xl text-amber-400">s</span>
                   </div>
                 </div>
@@ -1283,7 +1388,7 @@ export function OnlineDuel() {
                 <motion.div
                   initial={{ scale: 0.8, y: 20 }}
                   animate={{ scale: 1, y: 0 }}
-                  className="max-w-md w-full p-8 rounded-3xl bg-brand-900 border border-brand-400/30 shadow-2xl flex flex-col items-center text-center relative overflow-hidden"
+                  className="max-w-md w-full max-h-[90vh] overflow-y-auto p-5 sm:p-8 rounded-3xl bg-brand-900 border border-brand-400/30 shadow-2xl flex flex-col items-center text-center relative"
                 >
                   <div className="w-20 h-20 rounded-3xl bg-gradient-to-br from-amber-400 to-amber-600 flex items-center justify-center text-white mb-6 shadow-xl shadow-amber-500/30">
                     <Trophy className="w-10 h-10" />
@@ -1382,13 +1487,22 @@ export function OnlineDuel() {
                     </div>
                   </div>
 
-                  <button
-                    onClick={handleRematch}
-                    className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-brand-500 to-brand-400 hover:from-brand-600 hover:to-brand-500 text-white font-black text-sm shadow-lg shadow-brand-500/30 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer"
-                  >
-                    <RotateCcw className="w-4 h-4" />
-                    Запросить реванш
-                  </button>
+                  <div className="w-full flex flex-col sm:flex-row gap-3">
+                    <button
+                      onClick={handleRematch}
+                      className="flex-1 py-3.5 rounded-2xl bg-gradient-to-r from-brand-500 to-brand-400 hover:from-brand-600 hover:to-brand-500 text-white font-black text-sm shadow-lg shadow-brand-500/30 active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <RotateCcw className="w-4 h-4" />
+                      Реванш
+                    </button>
+                    <button
+                      onClick={leaveRoom}
+                      className="flex-1 py-3.5 rounded-2xl bg-white/10 hover:bg-red-500/20 border border-white/15 hover:border-red-500/40 text-white/90 hover:text-red-300 font-bold text-sm active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <LogOut className="w-4 h-4" />
+                      Покинуть матч
+                    </button>
+                  </div>
                 </motion.div>
               </motion.div>
             )}

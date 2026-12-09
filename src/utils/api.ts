@@ -69,6 +69,15 @@ export interface WCARecord {
   };
 }
 
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
 export async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {},
@@ -88,9 +97,23 @@ export async function apiRequest<T>(
   });
 
   if (!response.ok) {
-    const errorData = await response.json().catch(() => ({}));
-    const message = errorData.detail || errorData.error || JSON.stringify(errorData) || `Ошибка HTTP: ${response.status}`;
-    throw new Error(message);
+    const errorData = await response.json().catch(() => null);
+    let message = `Ошибка HTTP: ${response.status}`;
+    if (errorData && typeof errorData === 'object') {
+      if (typeof errorData.detail === 'string') {
+        message = errorData.detail;
+      } else if (typeof errorData.error === 'string') {
+        message = errorData.error;
+      } else {
+        const entries = Object.entries(errorData);
+        if (entries.length > 0) {
+          message = entries
+            .map(([k, v]) => `${k}: ${Array.isArray(v) ? v.join(', ') : String(v)}`)
+            .join('; ');
+        }
+      }
+    }
+    throw new ApiError(message, response.status);
   }
 
   return response.json();

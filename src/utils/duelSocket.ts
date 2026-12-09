@@ -1,5 +1,7 @@
 // rubiks-cube/src/utils/duelSocket.ts
 
+import { API_BASE_URL } from './api';
+
 export interface DuelPlayer {
   id?: string;
   name: string;
@@ -44,9 +46,28 @@ export interface DuelSocketCallbacks {
   }) => void;
   onPlayerLeft?: (data: { player_name: string; room_state: DuelRoomState }) => void;
   onRematchReset?: (data: { room_state: DuelRoomState }) => void;
+  onRoomFull?: (message: string) => void;
   onConnected?: () => void;
   onError?: (err: Event) => void;
   onClose?: () => void;
+}
+
+function resolveWsBaseUrl(): string {
+  const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
+  const defaultProto = isHttps ? 'wss:' : 'ws:';
+
+  if (import.meta.env.VITE_WS_HOST) {
+    return `${defaultProto}//${import.meta.env.VITE_WS_HOST}`;
+  }
+
+  try {
+    const apiUrl = new URL(API_BASE_URL);
+    const proto = apiUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${proto}//${apiUrl.host}`;
+  } catch {
+    const hostname = typeof window !== 'undefined' && window.location.hostname ? window.location.hostname : '127.0.0.1';
+    return `${defaultProto}//${hostname}:8000`;
+  }
 }
 
 export class DuelSocketClient {
@@ -59,13 +80,10 @@ export class DuelSocketClient {
     this.callbacks = callbacks;
   }
 
-  connect(playerName: string) {
-    const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
-    const wsProto = isHttps ? 'wss:' : 'ws:';
-    // Интеллектуальный выбор хоста: используем текущий hostname браузера (localhost, 127.0.0.1 или локальный IP)
-    const hostname = typeof window !== 'undefined' && window.location.hostname ? window.location.hostname : '127.0.0.1';
-    const host = import.meta.env.VITE_WS_HOST || `${hostname}:8000`;
-    const url = `${wsProto}//${host}/ws/duel/${this.roomCode}/`;
+  connect(playerName: string, accessToken?: string | null) {
+    const wsBase = resolveWsBaseUrl();
+    const tokenQuery = accessToken ? `?token=${encodeURIComponent(accessToken)}` : '';
+    const url = `${wsBase}/ws/duel/${encodeURIComponent(this.roomCode)}/${tokenQuery}`;
 
     this.ws = new WebSocket(url);
 
@@ -83,6 +101,8 @@ export class DuelSocketClient {
           this.callbacks.onRoomState?.(data.room_state);
         } else if (eventType === 'joined_success') {
           this.callbacks.onJoinedSuccess?.(data);
+        } else if (eventType === 'room_full') {
+          this.callbacks.onRoomFull?.(data.message || 'Комната уже заполнена.');
         } else if (eventType === 'match_starting') {
           this.callbacks.onMatchStarting?.(data);
         } else if (eventType === 'opponent_progress') {

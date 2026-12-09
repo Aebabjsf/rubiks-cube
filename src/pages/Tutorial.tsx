@@ -370,7 +370,7 @@ export function Tutorial() {
   };
 
   return (
-    <div className="container mx-auto px-4 py-8 lg:py-12 max-w-6xl h-[calc(100vh-4rem)] overflow-y-auto">
+    <div className="container mx-auto px-4 py-8 lg:py-12 max-w-6xl min-h-[calc(100vh-4rem)]">
       {activeAlgo && (
         <AlgorithmModal algo={activeAlgo.formula} name={activeAlgo.name} step={activeAlgo.step} puzzleType={activeAlgo.puzzleType || '3x3'} preScramble={activeAlgo.preScramble || ''} onClose={() => setActiveAlgo(null)} />
       )}
@@ -462,7 +462,7 @@ export function Tutorial() {
                           </div>
                           {activePuzzle !== 'mirror' && (
                             <button
-                              onClick={() => setActiveAlgo({ formula: algo.formula, step: i + 1, name: algo.name, puzzleType: activePuzzle })}
+                              onClick={() => setActiveAlgo({ formula: algo.formula, step: i + 1, name: algo.name, puzzleType: activePuzzle, preScramble: algo.preScramble })}
                               className="px-4 py-2 bg-brand-500 hover:bg-brand-400 text-brand-900 font-bold rounded-lg transition-colors flex items-center justify-center gap-2"
                             >
                               <span className="text-xl">▶</span> Показать

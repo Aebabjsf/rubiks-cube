@@ -29,10 +29,12 @@ export class ErrorBoundary extends React.Component<Props, State> {
     if (this.state.hasError) {
       return (
         <Html center>
-          <div style={{ padding: 20, color: 'white', backgroundColor: 'red', width: 600, height: 400, overflow: 'auto', borderRadius: 8 }}>
-            <h2>Pyraminx Crash!</h2>
-            <pre style={{ whiteSpace: 'pre-wrap', fontSize: 12 }}>{this.state.error?.toString()}</pre>
-            <pre style={{ whiteSpace: 'pre-wrap', fontSize: 10 }}>{this.state.error?.stack}</pre>
+          <div style={{ padding: 20, color: 'white', backgroundColor: 'rgba(127, 29, 29, 0.92)', maxWidth: 420, borderRadius: 12, textAlign: 'center' }}>
+            <h2 style={{ fontWeight: 700, marginBottom: 8 }}>Ошибка 3D-рендеринга</h2>
+            <p style={{ fontSize: 13, opacity: 0.85 }}>Не удалось отобразить головоломку. Попробуйте перезагрузить страницу.</p>
+            {import.meta.env.DEV && (
+              <pre style={{ whiteSpace: 'pre-wrap', fontSize: 11, marginTop: 12, textAlign: 'left' }}>{this.state.error?.toString()}</pre>
+            )}
           </div>
         </Html>
       );

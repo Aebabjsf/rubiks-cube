@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import { apiRequest } from '../utils/api';
+import { apiRequest, ApiError } from '../utils/api';
 import type { 
   UserDetail, 
   AuthTokens, 
@@ -104,9 +104,27 @@ export const useAuthStore = create<AuthState>()(
         try {
           const user = await apiRequest<UserDetail>('/auth/me/', {}, tokens.access);
           set({ user, isAuthenticated: true });
-        } catch {
-          // Если токен протух
-          set({ user: null, tokens: null, isAuthenticated: false });
+        } catch (err) {
+          if (err instanceof ApiError && err.status === 401) {
+            // Пробуем обновить access-токен через refresh
+            if (tokens.refresh) {
+              try {
+                const refreshed = await apiRequest<{ access: string }>('/auth/refresh/', {
+                  method: 'POST',
+                  body: JSON.stringify({ refresh: tokens.refresh }),
+                });
+                const nextTokens = { ...tokens, access: refreshed.access };
+                set({ tokens: nextTokens });
+                const user = await apiRequest<UserDetail>('/auth/me/', {}, nextTokens.access);
+                set({ user, isAuthenticated: true });
+                return;
+              } catch {
+                // Refresh тоже невалиден — выходим
+              }
+            }
+            set({ user: null, tokens: null, isAuthenticated: false });
+          }
+          // Сетевые и 5xx ошибки не сбрасывают авторизацию пользователя
         }
       },
 

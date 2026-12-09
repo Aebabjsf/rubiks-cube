@@ -140,15 +140,10 @@ function InfinitePuzzleSlider() {
     if (!container) return;
 
     const handleNativeWheel = (e: WheelEvent) => {
-      if (Math.abs(e.deltaX) > 10) {
+      // Перехватываем только горизонтальный скролл (трекпад / Shift+колесо), чтобы не блокировать прокрутку страницы вниз
+      if (Math.abs(e.deltaX) > 15 && Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
         e.preventDefault();
         if (e.deltaX > 0) paginate(1);
-        else paginate(-1);
-        return;
-      }
-      if (Math.abs(e.deltaY) > 20) {
-        e.preventDefault();
-        if (e.deltaY > 0) paginate(1);
         else paginate(-1);
       }
     };
@@ -272,7 +267,7 @@ export function Home() {
           >
             <div className="absolute inset-0 bg-brand-500/20 blur-[100px] rounded-full"></div>
             <div className="absolute inset-0 z-10">
-              <Canvas camera={{ position: [0, 0, 7.5], fov: 45 }}>
+              <Canvas dpr={[1, 1.5]} performance={{ min: 0.5 }} camera={{ position: [0, 0, 7.5], fov: 45 }}>
                 <ambientLight intensity={0.7} />
                 <directionalLight position={[10, 10, 5]} intensity={1.5} />
                 <directionalLight position={[-10, -10, -5]} intensity={0.5} />

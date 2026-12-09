@@ -316,11 +316,9 @@ export const useCubeStore = create<CubeState>()(
              return "Невозможно собрать: " + errorMsg;
           }
 
-          // Kociemba's algorithm (rubik-solver) has a known bug where it generates 14-20 move sequences
-          // for trivial 1-4 move scrambles (it doesn't check early depths properly).
-          // We run a fast BFS for up to depth 4 to instantly solve short scrambles optimally.
-                    solver.initSolver();
-          const solveShort = (c: any, maxD: number = 4) => {
+          // Kociemba's algorithm (rubik-solver) can generate long sequences for trivial 1-3 move scrambles.
+          // Run a fast bounded BFS up to depth 3 (max ~4k states) to avoid blocking the UI thread.
+          const solveShort = (c: any, maxD: number = 3) => {
             const checkSolved = state.puzzleType === '2x2' 
               ? (cube: any) => {
                   const f = cube.asString();
@@ -364,7 +362,7 @@ export const useCubeStore = create<CubeState>()(
             return null;
           };
 
-          let solutionStr = solveShort(cubeObj, 4);
+          let solutionStr = solveShort(cubeObj, 3);
           
           if (solutionStr === null) {
             solutionStr = solver.solve(cubeObj);
@@ -379,14 +377,15 @@ export const useCubeStore = create<CubeState>()(
             solutionStr = solutionStr.replace("R L U2 R L F2 R2 U2 R2 F2 R2 U2 F2 L2", "").trim();
           }
 
-          if (solutionStr === "") {
+          if (solutionStr.trim() === "") {
              return "Кубик уже собран!";
           }
           
-          state.setCubeFromSolveAlgorithm(solutionStr.split(' '));
+          const parsedMoves = solutionStr.trim().split(/\s+/).filter(Boolean);
+          state.setCubeFromSolveAlgorithm(parsedMoves);
           set({ isPaintMode: false });
           return null; // success
-        } catch (err: any) {
+        } catch {
           return "Системная ошибка решения. Проверьте правильность раскраски!";
         }
       },
@@ -406,7 +405,12 @@ export const useCubeStore = create<CubeState>()(
         const dirs: (1|-1)[] = [1, -1];
         const sequence: { axis: 'x'|'y'|'z', value: number, dir: 1|-1, isDouble: boolean }[] = [];
         
-        let tempCubies = get().cubies;
+        let tempCubies = INITIAL_CUBIES.map(c => ({
+          ...c,
+          position: c.position.clone(),
+          rotation: new THREE.Euler(0, 0, 0),
+          initialPosition: c.initialPosition.clone(),
+        }));
         let lastAxis = null;
         
         for(let i = 0; i < 20; i++) {
@@ -477,14 +481,19 @@ export const useCubeStore = create<CubeState>()(
         }
 
         const rotateVector = new THREE.Vector3(axis === 'x'?1:0, axis === 'y'?1:0, axis === 'z'?1:0);
-        const expectedDelta = rotateVector.clone().cross(state.startPoint).normalize();
+        const faceNormal = new THREE.Vector3(
+          state.dragFace === 'x' ? (state.dragSign || 1) : 0,
+          state.dragFace === 'y' ? (state.dragSign || 1) : 0,
+          state.dragFace === 'z' ? (state.dragSign || 1) : 0
+        );
+        const expectedDelta = rotateVector.clone().cross(faceNormal).normalize();
         const dragDist = delta.dot(expectedDelta);
         
-        const sensitivity = 0.8; 
+        const sensitivity = 0.85; 
         let angle = dragDist * sensitivity;
         
-        if (angle > Math.PI / 1.5) angle = Math.PI / 1.5;
-        if (angle < -Math.PI / 1.5) angle = -Math.PI / 1.5;
+        if (angle > Math.PI / 2) angle = Math.PI / 2;
+        if (angle < -Math.PI / 2) angle = -Math.PI / 2;
 
         set({ dragAngle: angle });
       },
@@ -543,7 +552,7 @@ export const useCubeStore = create<CubeState>()(
         newCubies = applyRotation(newCubies, axis, 0, direction);
         newCubies = applyRotation(newCubies, axis, 1, direction);
         
-        set({ cubies: newCubies });
+        set({ cubies: newCubies, solveFormula: [] });
       },
 
       setCubeFromSolveAlgorithm: (moves: string[]) => {
@@ -635,10 +644,10 @@ export const useCubeStore = create<CubeState>()(
             expectedDir = isPrime ? -1 : 1;
           }
 
-          if (axis === axisMap[baseMove] && value === valMap[baseMove] && direction === expectedDir) {
+          if (axis === axisMap[baseMove] && value === valMap[baseMove] && (isDouble || direction === expectedDir)) {
             if (isDouble) {
-              // Если это двойной ход (U2), превращаем его в одинарный (U) для следующего шага
-              newFormula[0] = baseMove;
+              // Поворот в любую сторону на 90° для двойного хода оставляет ещё один поворот в ту же сторону
+              newFormula[0] = direction === expectedDir ? baseMove : `${baseMove}'`;
             } else {
               newFormula.shift();
             }
@@ -671,28 +680,32 @@ export const useCubeStore = create<CubeState>()(
       // Функция восстановления данных из JSON (очень важно для Three.js!)
       // JSON превращает классы (Vector3, Euler) в простые объекты. Здесь мы их восстанавливаем.
       merge: (persistedState: any, currentState) => {
-        if (!persistedState || !persistedState.cubies) return { ...currentState, ...persistedState };
-        
-        const restoredCubies = persistedState.cubies.map((c: any) => ({
-          ...c,
-          position: new THREE.Vector3(c.position.x, c.position.y, c.position.z),
-          rotation: new THREE.Euler(
-            c.rotation._x ?? c.rotation.x ?? 0, 
-            c.rotation._y ?? c.rotation.y ?? 0, 
-            c.rotation._z ?? c.rotation.z ?? 0, 
-            c.rotation._order ?? c.rotation.order ?? 'XYZ'
-          ),
-          initialPosition: new THREE.Vector3(c.initialPosition.x, c.initialPosition.y, c.initialPosition.z),
-        }));
-        
-        return {
-          ...currentState,
-          ...persistedState,
-          cubies: restoredCubies,
-          // Сбрасываем временные состояния анимации при загрузке страницы, чтобы кубик не застрял
-          isAnimating: false,
-          isDragging: false,
-        };
+        if (!persistedState || !Array.isArray(persistedState.cubies) || persistedState.cubies.length === 0) {
+          return { ...currentState, ...persistedState, cubies: currentState.cubies };
+        }
+        try {
+          const restoredCubies = persistedState.cubies.map((c: any) => ({
+            ...c,
+            position: new THREE.Vector3(c.position.x, c.position.y, c.position.z),
+            rotation: new THREE.Euler(
+              c.rotation._x ?? c.rotation.x ?? 0,
+              c.rotation._y ?? c.rotation.y ?? 0,
+              c.rotation._z ?? c.rotation.z ?? 0,
+              c.rotation._order ?? c.rotation.order ?? 'XYZ'
+            ),
+            initialPosition: new THREE.Vector3(c.initialPosition.x, c.initialPosition.y, c.initialPosition.z),
+          }));
+
+          return {
+            ...currentState,
+            ...persistedState,
+            cubies: restoredCubies,
+            isAnimating: false,
+            isDragging: false,
+          };
+        } catch {
+          return currentState;
+        }
       }
     }
   )

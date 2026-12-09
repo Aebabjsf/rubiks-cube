@@ -29,13 +29,23 @@ export class GlobalErrorBoundary extends Component<Props, State> {
 
   public render() {
     if (this.state.hasError) {
+      const isDev = import.meta.env.DEV;
       return (
-        <div style={{ padding: "20px", color: "white", backgroundColor: "black", minHeight: "100vh" }}>
-          <h1 style={{ color: "red" }}>App Crashed!</h1>
-          <p>Please share this error with the AI:</p>
-          <pre style={{ color: "lightcoral" }}>{this.state.error?.toString()}</pre>
-          <pre style={{ fontSize: "12px", color: "gray" }}>{this.state.error?.stack}</pre>
-          {this.state.errorInfo && <pre style={{ fontSize: "12px", color: "gray" }}>{this.state.errorInfo.componentStack}</pre>}
+        <div className="min-h-screen flex flex-col items-center justify-center p-6 bg-slate-950 text-white text-center">
+          <h1 className="text-2xl font-bold text-red-400 mb-2">Произошла непредвиденная ошибка</h1>
+          <p className="text-sm text-white/70 mb-6">Попробуйте обновить страницу или вернуться на главную.</p>
+          <button
+            onClick={() => window.location.reload()}
+            className="px-5 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold text-sm cursor-pointer"
+          >
+            Обновить страницу
+          </button>
+          {isDev && (
+            <div className="mt-6 max-w-2xl w-full text-left overflow-auto bg-black/60 p-4 rounded-xl border border-white/10">
+              <pre className="text-xs text-red-300 whitespace-pre-wrap">{this.state.error?.toString()}</pre>
+              <pre className="text-[11px] text-white/50 whitespace-pre-wrap mt-2">{this.state.error?.stack}</pre>
+            </div>
+          )}
         </div>
       );
     }

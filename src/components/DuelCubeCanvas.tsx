@@ -78,8 +78,16 @@ export function createInitialCubies(): DuelCubie[] {
 }
 
 export function parseMove(moveStr: string) {
-  const axisMap: Record<string, 'x' | 'y' | 'z'> = { R: 'x', L: 'x', U: 'y', D: 'y', F: 'z', B: 'z' };
-  const valMap: Record<string, number> = { U: 1, D: -1, R: 1, L: -1, F: 1, B: -1 };
+  const axisMap: Record<string, 'x' | 'y' | 'z'> = {
+    R: 'x', L: 'x', M: 'x',
+    U: 'y', D: 'y', E: 'y',
+    F: 'z', B: 'z', S: 'z',
+  };
+  const valMap: Record<string, number> = {
+    U: 1, D: -1, E: 0,
+    R: 1, L: -1, M: 0,
+    F: 1, B: -1, S: 0,
+  };
   const base = moveStr[0];
   const axis = axisMap[base] || 'y';
   const val = valMap[base] ?? 1;
@@ -87,12 +95,34 @@ export function parseMove(moveStr: string) {
   const isDouble = moveStr.includes('2');
 
   let dir: 1 | -1 = 1;
-  if (base === 'U' || base === 'R' || base === 'F') {
+  if (base === 'U' || base === 'R' || base === 'F' || base === 'S') {
     dir = isPrime ? 1 : -1;
   } else {
     dir = isPrime ? -1 : 1;
   }
   return { axis, val, dir, isDouble };
+}
+
+export function formatMoveNotation(
+  axis: 'x' | 'y' | 'z',
+  val: number,
+  dir: 1 | -1,
+  isDouble: boolean = false
+): string {
+  let base = '';
+  let isPrime = false;
+  if (axis === 'y' && val === 1) { base = 'U'; isPrime = dir === 1; }
+  else if (axis === 'y' && val === -1) { base = 'D'; isPrime = dir === -1; }
+  else if (axis === 'y' && val === 0) { base = 'E'; isPrime = dir === -1; }
+  else if (axis === 'x' && val === 1) { base = 'R'; isPrime = dir === 1; }
+  else if (axis === 'x' && val === -1) { base = 'L'; isPrime = dir === -1; }
+  else if (axis === 'x' && val === 0) { base = 'M'; isPrime = dir === -1; }
+  else if (axis === 'z' && val === 1) { base = 'F'; isPrime = dir === 1; }
+  else if (axis === 'z' && val === -1) { base = 'B'; isPrime = dir === -1; }
+  else if (axis === 'z' && val === 0) { base = 'S'; isPrime = dir === 1; }
+  if (!base) return '';
+  if (isDouble) return `${base}2`;
+  return isPrime ? `${base}'` : base;
 }
 
 export function applyRotationSync(
@@ -258,7 +288,7 @@ export function checkIsSolved(cubies: DuelCubie[]): boolean {
 
 // Отдельная деталь кубика (читает синхронный cubiesRef для полного устранения 1-кадрового мерцания)
 interface CubieItemProps {
-  cubieId: string;
+  cubieIndex: number;
   cubiesRef: React.MutableRefObject<DuelCubie[]>;
   activeAnimRef: React.MutableRefObject<{
     axis: 'x' | 'y' | 'z' | null;
@@ -270,8 +300,8 @@ interface CubieItemProps {
   isInteractive: boolean;
 }
 
-function CubieItem({
-  cubieId,
+const CubieItem = React.memo(function CubieItem({
+  cubieIndex,
   cubiesRef,
   activeAnimRef,
   palette,
@@ -279,11 +309,11 @@ function CubieItem({
   isInteractive,
 }: CubieItemProps) {
   const groupRef = useRef<THREE.Group>(null);
-  const cubie = cubiesRef.current.find(c => c.id === cubieId)!;
+  const cubie = cubiesRef.current[cubieIndex];
 
   useFrame(() => {
     if (!groupRef.current) return;
-    const latestCubie = cubiesRef.current.find(c => c.id === cubieId) || cubie;
+    const latestCubie = cubiesRef.current[cubieIndex] || cubie;
     const { axis, val, angle } = activeAnimRef.current;
 
     _scratchBasePos.copy(latestCubie.position);
@@ -307,7 +337,7 @@ function CubieItem({
     if (!isInteractive || !onStickerPointerDown) return;
     if (e.button !== 0) return;
     e.stopPropagation();
-    const latestCubie = cubiesRef.current.find(c => c.id === cubieId) || cubie;
+    const latestCubie = cubiesRef.current[cubieIndex] || cubie;
     onStickerPointerDown(latestCubie, face, e.point);
   };
 
@@ -376,14 +406,14 @@ function CubieItem({
       )}
     </group>
   );
-}
+});
 
 // 3D сцена кубика с прямым соответствием направления жестов мыши
 interface CubeSceneProps {
   cubiesRef: React.MutableRefObject<DuelCubie[]>;
   isInteractive: boolean;
   isMatchRunning: boolean;
-  onMove?: (newCount: number) => void;
+  onMove?: (newCount: number, moveNotation?: string) => void;
   onSolved?: () => void;
   palette: Record<string, string>;
   orbitRef: React.RefObject<any>;
@@ -484,9 +514,13 @@ function CubeScene({
   );
 
   useFrame((_, delta) => {
-    // Автоповорот для кубика соперника до старта матча
-    if (autoRotate && rootGroupRef.current) {
-      rootGroupRef.current.rotation.y += delta * 0.35;
+    // Автоповорот для кубика соперника до старта матча (и плавный сброс при старте)
+    if (rootGroupRef.current) {
+      if (autoRotate) {
+        rootGroupRef.current.rotation.y += delta * 0.35;
+      } else if (Math.abs(rootGroupRef.current.rotation.y) > 0.001) {
+        rootGroupRef.current.rotation.y = 0;
+      }
     }
 
     // Обработка перетаскивания грани (Drag & Drop)
@@ -511,12 +545,8 @@ function CubeScene({
               axis = Math.abs(deltaVec.x) > Math.abs(deltaVec.z) ? 'z' : 'x';
             }
 
-            // В соревновательном кубике Рубика крутятся только внешние слои (+1 или -1).
-            // При нажатии на центральную деталь определяем слой по стороне касания относительно центра
-            let val = Math.round(drag.dragCubiePos[axis]);
-            if (val === 0) {
-              val = drag.startPoint[axis] > 0 ? 1 : -1;
-            }
+            // Берём точный слой (-1, 0 или +1) той детали, за которую схватился пользователь
+            const val = Math.round(drag.dragCubiePos[axis]);
 
             drag.axis = axis;
             drag.val = val;
@@ -529,9 +559,11 @@ function CubeScene({
             drag.axis === 'y' ? 1 : 0,
             drag.axis === 'z' ? 1 : 0
           );
-          const expectedDelta = rotateVector.clone().cross(drag.startPoint).normalize();
+          // Касательный вектор вращения строго в плоскости нажатой грани (rotateAxis × faceNormal)
+          const expectedDelta = rotateVector.clone().cross(dragNormal).normalize();
           const dragDist = deltaVec.dot(expectedDelta);
-          const angle = Math.max(-Math.PI / 1.5, Math.min(Math.PI / 1.5, dragDist * 0.9));
+          // Ограничиваем угол до ±90°, чтобы не было рывка назад при отпускании
+          const angle = Math.max(-Math.PI / 2, Math.min(Math.PI / 2, dragDist * 0.85));
 
           drag.angle = angle;
           activeAnimRef.current = { axis: drag.axis, val: drag.val, angle };
@@ -567,7 +599,7 @@ function CubeScene({
           moveCountRef.current = newMoves;
 
           if (onMove) {
-            onMove(newMoves);
+            onMove(newMoves, formatMoveNotation(anim.axis, anim.val, anim.dir, anim.isDouble));
           }
 
           // Автоматическая фиксация победы сайтом
@@ -591,10 +623,10 @@ function CubeScene({
 
   return (
     <group ref={rootGroupRef}>
-      {initialCubies.map(c => (
+      {initialCubies.map((c, idx) => (
         <CubieItem
           key={c.id}
-          cubieId={c.id}
+          cubieIndex={idx}
           cubiesRef={cubiesRef}
           activeAnimRef={activeAnimRef}
           palette={palette}
@@ -610,7 +642,7 @@ export interface DuelCubeCanvasProps {
   scramble: string;
   isInteractive?: boolean;
   isMatchRunning?: boolean;
-  onMove?: (newMoveCount: number) => void;
+  onMove?: (newMoveCount: number, moveNotation?: string) => void;
   onSolved?: () => void;
   opponentMoveTrigger?: number;
   opponentNextMove?: string | null;
@@ -707,7 +739,7 @@ export const DuelCubeCanvas = React.memo(function DuelCubeCanvas({
           cubiesRef.current = applyRotationSync(cubiesRef.current, prev.axis, prev.val, prev.dir, prev.isDouble);
           const newMoves = moveCountRef.current + 1;
           moveCountRef.current = newMoves;
-          if (onMove) onMove(newMoves);
+          if (onMove) onMove(newMoves, formatMoveNotation(prev.axis, prev.val, prev.dir, prev.isDouble));
         }
       }
       const angleMultiplier = isDouble ? 2 : 1;
@@ -780,7 +812,11 @@ export const DuelCubeCanvas = React.memo(function DuelCubeCanvas({
       }
     };
     window.addEventListener('pointerup', handleGlobalPointerUp);
-    return () => window.removeEventListener('pointerup', handleGlobalPointerUp);
+    window.addEventListener('pointercancel', handleGlobalPointerUp);
+    return () => {
+      window.removeEventListener('pointerup', handleGlobalPointerUp);
+      window.removeEventListener('pointercancel', handleGlobalPointerUp);
+    };
   }, [handlePointerUp]);
 
   // Клавиатурные ходы (поддержка English и русской раскладки клавиатуры)
@@ -895,10 +931,11 @@ export const DuelCubeCanvas = React.memo(function DuelCubeCanvas({
         accentColor === 'amber' ? 'border-amber-500/30' : 'border-brand-400/30'
       } shadow-2xl select-none flex flex-col ${className}`}
       onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
       onContextMenu={e => e.preventDefault()}
     >
       {/* 3D Canvas */}
-      <div className="w-full h-72 sm:h-80 md:h-88 relative cursor-grab active:cursor-grabbing">
+      <div className="w-full h-72 sm:h-80 md:h-88 relative cursor-grab active:cursor-grabbing touch-none">
         <Canvas
           camera={{ position: [5, 4, 6], fov: 42 }}
           dpr={[1, 1.25]}
@@ -912,6 +949,8 @@ export const DuelCubeCanvas = React.memo(function DuelCubeCanvas({
           <OrbitControls
             ref={orbitRef}
             enablePan={false}
+            enableDamping={true}
+            dampingFactor={0.15}
             minDistance={4}
             maxDistance={11}
             mouseButtons={{

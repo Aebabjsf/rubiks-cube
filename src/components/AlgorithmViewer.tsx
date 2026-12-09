@@ -121,28 +121,28 @@ function isIrrelevant(step: number, name: string, x: number, y: number, z: numbe
   return false;
 }
 
+const _miniBasePos = new THREE.Vector3();
+const _miniBaseQuat = new THREE.Quaternion();
+const _miniAxisVec = new THREE.Vector3();
+const _miniRotQuat = new THREE.Quaternion();
+
 function MiniCubieMesh({ cubie, animState, step, name, puzzleType = '3x3', affectedSlices }: { cubie: MiniCubie, animState: any, step: number, name: string, puzzleType?: string, affectedSlices?: Set<string> }) {
   const groupRef = useRef<THREE.Group>(null);
   const offset = puzzleType === '2x2' ? 0.996 : 0.496;
 
   useFrame(() => {
     if (!groupRef.current) return;
-    const basePos = cubie.position.clone();
-    const baseQuat = new THREE.Quaternion().setFromEuler(cubie.rotation);
+    _miniBasePos.copy(cubie.position);
+    _miniBaseQuat.setFromEuler(cubie.rotation);
     
     if (animState.isAnimating && Math.round((cubie.position as any)[animState.axis]) === animState.val) {
-       const rotQuat = new THREE.Quaternion().setFromAxisAngle(
-         new THREE.Vector3(animState.axis === 'x'?1:0, animState.axis === 'y'?1:0, animState.axis === 'z'?1:0),
-         animState.angle
-       );
-       const finalPos = basePos.clone().applyQuaternion(rotQuat);
-       const finalQuat = rotQuat.clone().multiply(baseQuat);
-       groupRef.current.position.copy(finalPos);
-       groupRef.current.quaternion.copy(finalQuat);
-    } else {
-       groupRef.current.position.copy(basePos);
-       groupRef.current.quaternion.copy(baseQuat);
+       _miniAxisVec.set(animState.axis === 'x' ? 1 : 0, animState.axis === 'y' ? 1 : 0, animState.axis === 'z' ? 1 : 0);
+       _miniRotQuat.setFromAxisAngle(_miniAxisVec, animState.angle);
+       _miniBasePos.applyQuaternion(_miniRotQuat);
+       _miniBaseQuat.premultiply(_miniRotQuat);
     }
+    groupRef.current.position.copy(_miniBasePos);
+    groupRef.current.quaternion.copy(_miniBaseQuat);
   });
 
   let isGrey = false;
@@ -290,7 +290,7 @@ export function AlgorithmViewer({ algo, step, name, puzzleType = '3x3', preScram
 }
 
 
-import { initialPieces, getBlockPieces, AXES } from './Pyraminx';
+import { initialPieces, AXES } from './Pyraminx';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
 import { extend } from '@react-three/fiber';
 extend({ ConvexGeometry });
@@ -324,9 +324,16 @@ function PyraminxViewerPiece({ p, animRef }: { p: any, animRef: any }) {
      return { stickerGeoms: sGeoms, baseGeom: geo };
   }, [p.logicalId]); // Only compute once per piece ID
 
+  useEffect(() => {
+    return () => {
+      stickerGeoms.forEach((g: THREE.BufferGeometry) => g.dispose());
+      baseGeom.dispose();
+    };
+  }, [stickerGeoms, baseGeom]);
+
   useFrame(() => {
      if (!groupRef.current) return;
-     let curQ = new THREE.Quaternion().fromArray(p.quat);
+     let curQ = new THREE.Quaternion().fromArray(p.quat || [0, 0, 0, 1]);
      if (animRef.current && animRef.current.pieces.includes(p.logicalId)) {
         const rotQuat = new THREE.Quaternion().setFromAxisAngle(AXES[animRef.current.axisIdx], animRef.current.angle);
         curQ = rotQuat.multiply(curQ);
@@ -346,10 +353,15 @@ function PyraminxViewerPiece({ p, animRef }: { p: any, animRef: any }) {
      </group>
   );
 }
-export function PyraminxViewer({ algo, step, name }: { algo: string, step: number, name: string }) {
-  const [piecesState, setPiecesState] = useState(initialPieces);
+export function PyraminxViewer({ algo }: { algo: string, step?: number, name?: string }) {
+  const defaultPieces = useMemo(
+    () => initialPieces.map((p: any) => ({ ...p, quat: p.quaternion ? p.quaternion.toArray() : [0, 0, 0, 1] })),
+    []
+  );
+  const [piecesState, setPiecesState] = useState(defaultPieces);
   const animRef = useRef<any>(null);
-  const piecesRef = useRef(initialPieces);
+  const initialScrambledRef = useRef(defaultPieces);
+  const piecesRef = useRef(defaultPieces);
   const getActivePieces = (axisIdx: number, layer: string, piecesList: any[]) => {
       const dotThreshold = layer === 'tip' ? 1.0 : 0.3;
       return piecesList.filter((p: any) => {
@@ -407,7 +419,11 @@ export function PyraminxViewer({ algo, step, name }: { algo: string, step: numbe
            return p;
         });
     }
+    initialScrambledRef.current = currentPieces;
     piecesRef.current = currentPieces;
+    moveIndexRef.current = 0;
+    pauseTimerRef.current = 1.0;
+    animRef.current = null;
     setPiecesState(currentPieces);
   }, [algo]);
 
@@ -422,7 +438,8 @@ export function PyraminxViewer({ algo, step, name }: { algo: string, step: numbe
       if (moveIndexRef.current >= moves.length) {
         pauseTimerRef.current = 1.5;
         moveIndexRef.current = 0;
-        setPiecesState(piecesRef.current);
+        piecesRef.current = initialScrambledRef.current;
+        setPiecesState(initialScrambledRef.current);
         return;
       }
       

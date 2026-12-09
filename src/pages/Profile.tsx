@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useState, useEffect, useCallback } from 'react';
+import { Link } from 'react-router-dom';
+import { motion } from 'framer-motion';
 import { 
   User, 
   Lock, 
@@ -15,9 +16,15 @@ import {
   VolumeX, 
   RefreshCw, 
   AlertCircle,
-  Zap
+  Zap,
+  Trophy,
+  Swords,
+  Flame,
+  Timer,
+  TrendingUp
 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
+import { useThemeStore } from '../store';
 import { API_BASE_URL, type WCARecord } from '../utils/api';
 import { playCubeClick } from '../utils/audio';
 
@@ -67,6 +74,14 @@ const PRESET_PALETTES = [
     }
   }
 ];
+
+function getEloTier(elo: number) {
+  if (elo >= 1800) return { label: 'Гроссмейстер', cls: 'bg-purple-500/20 border-purple-400/40 text-purple-300' };
+  if (elo >= 1600) return { label: 'Мастер', cls: 'bg-amber-500/20 border-amber-400/40 text-amber-400' };
+  if (elo >= 1400) return { label: 'Эксперт', cls: 'bg-emerald-500/20 border-emerald-400/40 text-emerald-400' };
+  if (elo >= 1250) return { label: 'Любитель', cls: 'bg-sky-500/20 border-sky-400/40 text-sky-400' };
+  return { label: 'Новичок', cls: 'bg-brand-500/20 border-brand-400/40 text-brand-400' };
+}
 
 export function Profile() {
   const { 
@@ -124,16 +139,27 @@ export function Profile() {
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [serverOnline, setServerOnline] = useState<boolean | null>(null);
 
-  // Проверка доступности Django API
+  const loadWCA = useCallback(async (id: string) => {
+    if (!id.trim()) return;
+    setWcaLoading(true);
+    setWcaError(null);
+    try {
+      const data = await fetchWCA(id.trim());
+      setWcaData(data);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Не удалось загрузить данные WCA';
+      setWcaError(msg);
+      setWcaData(null);
+    } finally {
+      setWcaLoading(false);
+    }
+  }, [fetchWCA]);
+
+  // Проверка доступности Django API без лишнего внешнего запроса к WCA
   useEffect(() => {
-    fetch(`${API_BASE_URL}/wca/test/`, { method: 'GET' })
-      .then(() => setServerOnline(true))
-      .catch(() => {
-        // Если WCA 404 вернул — сервер работает! Если NetworkError/Failed to fetch — сервер оффлайн.
-        fetch(API_BASE_URL.replace('/api', '/admin/'), { mode: 'no-cors' })
-          .then(() => setServerOnline(true))
-          .catch(() => setServerOnline(false));
-      });
+    fetch(`${API_BASE_URL}/duels/rooms/`, { method: 'GET' })
+      .then((res) => setServerOnline(res.ok))
+      .catch(() => setServerOnline(false));
   }, []);
 
   // Синхронизация локальных состояний при загрузке пользователя
@@ -157,32 +183,18 @@ export function Profile() {
         }
       }
       if (user.settings) {
+        const savedTheme = user.settings.theme || 'dark';
         setSettingsForm({
-          theme: user.settings.theme || 'dark',
+          theme: savedTheme,
           cube_sensitivity: user.settings.cube_sensitivity || 1.0,
           sound_enabled: user.settings.sound_enabled ?? true,
           custom_colors: user.settings.custom_colors || PRESET_PALETTES[0].colors,
           keybindings: user.settings.keybindings || {},
         });
+        useThemeStore.getState().setDark(savedTheme === 'dark');
       }
     }
-  }, [user]);
-
-  const loadWCA = async (id: string) => {
-    if (!id.trim()) return;
-    setWcaLoading(true);
-    setWcaError(null);
-    try {
-      const data = await fetchWCA(id.trim());
-      setWcaData(data);
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Не удалось загрузить данные WCA';
-      setWcaError(msg);
-      setWcaData(null);
-    } finally {
-      setWcaLoading(false);
-    }
-  };
+  }, [user, loadWCA]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -217,8 +229,9 @@ export function Profile() {
   const handleSaveAll = async () => {
     try {
       setSaveSuccess(false);
+      const currentTheme = useThemeStore.getState().isDark ? 'dark' : 'light';
       await updateProfile(profileForm);
-      await updateSettings(settingsForm);
+      await updateSettings({ ...settingsForm, theme: currentTheme });
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 3000);
     } catch {
@@ -255,7 +268,7 @@ export function Profile() {
         <div className="flex items-center gap-2">
           <span className={`w-2 h-2 rounded-full ${serverOnline ? 'bg-emerald-400 animate-pulse' : serverOnline === false ? 'bg-amber-500' : 'bg-gray-400'}`} />
           <span className="text-brand-800/70 dark:text-brand-100/60 font-mono">
-            {serverOnline ? 'Django REST API: Подключено (127.0.0.1:8000)' : serverOnline === false ? 'Django сервер оффлайн (запустите run_server.bat)' : 'Проверка соединения с Django...'}
+            {serverOnline ? `Django REST API: Подключено (${API_BASE_URL})` : serverOnline === false ? 'Django сервер оффлайн (запустите run_server.bat)' : 'Проверка соединения с Django...'}
           </span>
         </div>
         {isAuthenticated && (
@@ -467,6 +480,13 @@ export function Profile() {
           animate={{ opacity: 1 }}
           className="w-full max-w-4xl flex flex-col gap-10"
         >
+          {error && (
+            <div className="p-3 rounded-xl bg-red-500/15 border border-red-500/30 text-red-600 dark:text-red-300 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
           {/* Секция 1: Шапка профиля */}
           <div className="flex flex-col md:flex-row items-center md:items-start justify-between gap-6 pb-8 border-b border-brand-400/20">
             <div className="flex flex-col md:flex-row items-center gap-5 text-center md:text-left">
@@ -521,7 +541,118 @@ export function Profile() {
             </button>
           </div>
 
-          {/* Секция 2: WCA Инспектор (Официальные рекорды) */}
+          {/* Секция 2: Соревновательная статистика дуэлей и Elo */}
+          {user?.profile && (() => {
+            const prof = user.profile;
+            const elo = prof.elo_rating ?? 1200;
+            const peakElo = prof.peak_elo ?? elo;
+            const won = prof.duels_won ?? 0;
+            const lost = prof.duels_lost ?? 0;
+            const total = prof.total_duels ?? (won + lost);
+            const winrate = prof.winrate ?? (total > 0 ? Math.round((won / total) * 1000) / 10 : 0);
+            const streak = prof.win_streak ?? 0;
+            const bestStreak = prof.best_win_streak ?? 0;
+            const bestSingle = prof.best_single_time;
+            const tier = getEloTier(elo);
+
+            return (
+              <div className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-brand-900 dark:text-white font-black text-xl">
+                    <Trophy className="w-6 h-6 text-amber-500" />
+                    <h2>Статистика PvP-дуэлей и рейтинг Elo</h2>
+                  </div>
+                  <Link
+                    to="/online"
+                    className="px-4 py-2 rounded-xl bg-brand-500/15 hover:bg-brand-500/25 border border-brand-400/30 text-brand-700 dark:text-brand-200 text-xs font-bold flex items-center gap-1.5 transition-all"
+                  >
+                    <Swords className="w-3.5 h-3.5 text-brand-400" />
+                    Перейти к дуэлям
+                  </Link>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  {/* Рейтинг Elo */}
+                  <div className="p-5 rounded-3xl bg-brand-400/5 dark:bg-white/5 border border-brand-400/20 backdrop-blur-md flex flex-col justify-between gap-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-brand-800/60 dark:text-brand-100/60 uppercase tracking-wider">Рейтинг Elo</span>
+                      <TrendingUp className="w-4 h-4 text-brand-400" />
+                    </div>
+                    <div>
+                      <div className="text-3xl font-mono font-black text-brand-900 dark:text-white">{elo}</div>
+                      <div className="flex items-center gap-2 mt-2 flex-wrap">
+                        <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${tier.cls}`}>
+                          {tier.label}
+                        </span>
+                        <span className="text-[11px] font-mono text-brand-800/60 dark:text-brand-100/50">
+                          Пик: {peakElo}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Винрейт и W/L */}
+                  <div className="p-5 rounded-3xl bg-brand-400/5 dark:bg-white/5 border border-brand-400/20 backdrop-blur-md flex flex-col justify-between gap-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-brand-800/60 dark:text-brand-100/60 uppercase tracking-wider">Винрейт</span>
+                      <Swords className="w-4 h-4 text-emerald-400" />
+                    </div>
+                    <div>
+                      <div className="flex items-baseline justify-between">
+                        <span className="text-3xl font-mono font-black text-emerald-500 dark:text-emerald-400">{winrate}%</span>
+                        <span className="text-xs font-mono font-bold">
+                          <span className="text-emerald-500 dark:text-emerald-400">{won}W</span>
+                          <span className="text-brand-800/40 dark:text-white/30 mx-1">/</span>
+                          <span className="text-rose-500 dark:text-rose-400">{lost}L</span>
+                        </span>
+                      </div>
+                      <div className="w-full h-1.5 rounded-full bg-brand-400/15 dark:bg-white/10 mt-2.5 overflow-hidden">
+                        <div
+                          className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-emerald-300 transition-all duration-500"
+                          style={{ width: `${Math.min(100, Math.max(0, winrate))}%` }}
+                        />
+                      </div>
+                      <span className="text-[11px] text-brand-800/60 dark:text-brand-100/50 mt-1 block">
+                        Всего матчей: {total}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Серия побед */}
+                  <div className="p-5 rounded-3xl bg-brand-400/5 dark:bg-white/5 border border-brand-400/20 backdrop-blur-md flex flex-col justify-between gap-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-brand-800/60 dark:text-brand-100/60 uppercase tracking-wider">Серия побед</span>
+                      <Flame className={`w-4 h-4 ${streak >= 3 ? 'text-orange-500' : 'text-brand-400'}`} />
+                    </div>
+                    <div>
+                      <div className="text-3xl font-mono font-black text-brand-900 dark:text-white">{streak}</div>
+                      <span className="text-xs text-brand-800/60 dark:text-brand-100/50 mt-2 block">
+                        Лучшая серия: <span className="font-mono font-bold text-amber-500">{bestStreak}</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Лучшее время в дуэлях */}
+                  <div className="p-5 rounded-3xl bg-brand-400/5 dark:bg-white/5 border border-brand-400/20 backdrop-blur-md flex flex-col justify-between gap-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-brand-800/60 dark:text-brand-100/60 uppercase tracking-wider">Рекорд (дуэли)</span>
+                      <Timer className="w-4 h-4 text-amber-400" />
+                    </div>
+                    <div>
+                      <div className="text-3xl font-mono font-black text-amber-500 dark:text-amber-400">
+                        {bestSingle !== null && bestSingle !== undefined ? `${bestSingle.toFixed(2)}s` : '—'}
+                      </div>
+                      <span className="text-xs text-brand-800/60 dark:text-brand-100/50 mt-2 block">
+                        {bestSingle !== null && bestSingle !== undefined ? 'Верифицировано WCA' : 'Сыграйте первую дуэль'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {/* Секция 3: WCA Инспектор (Официальные рекорды) */}
           <div className="flex flex-col gap-4">
             <div className="flex items-center gap-2 text-brand-900 dark:text-white font-black text-xl">
               <Award className="w-6 h-6 text-amber-500" />

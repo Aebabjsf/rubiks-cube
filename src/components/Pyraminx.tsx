@@ -87,6 +87,21 @@ export const initialPieces = (() => {
   });
 })();
 
+const INITIAL_STICKER_CENTERS = (() => {
+  const centers: THREE.Vector3[] = [];
+  const colors: string[] = [];
+  initialPieces.forEach(p => {
+    p.stickers.forEach((st: any) => {
+      const [A, B, C] = st.vertices;
+      const center = A.clone().add(B).add(C).divideScalar(3);
+      center.applyQuaternion(p.quaternion);
+      centers.push(center);
+      colors.push(st.color.toUpperCase());
+    });
+  });
+  return { centers, colors };
+})();
+
 export const getBlockPieces = (axisIndex: number, layer: 'tip' | 'block') => {
   const targetId = axisIndex.toString();
   if (layer === 'tip') return [`Tip_${targetId}`];
@@ -140,6 +155,12 @@ function PyraminxSticker({ sticker, onPointerDown }: any) {
     return geo;
   }, [sticker]);
 
+  useEffect(() => {
+    return () => {
+      geom.dispose();
+    };
+  }, [geom]);
+
   return (
     <mesh geometry={geom} onPointerDown={onPointerDown}>
       <meshStandardMaterial color={sticker.color} roughness={0.2} />
@@ -169,6 +190,12 @@ function PyraminxPieceView({ piece, animRef, dragRef }: any) {
       return new THREE.BufferGeometry();
     }
   }, [piece]);
+
+  useEffect(() => {
+    return () => {
+      baseMesh.dispose();
+    };
+  }, [baseMesh]);
 
   
 
@@ -254,6 +281,7 @@ export function Pyraminx() {
 
   const animRef = useRef<any>(null);
   const dragRef = useRef<any>(null);
+  const solveIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const piecesStateRef = useRef({pieces: piecesState, history: history});
   
   const { camera } = useThree();
@@ -298,7 +326,7 @@ export function Pyraminx() {
       };
       
       const curr = getCenters(piecesState);
-      const init = getCenters(initialPieces);
+      const init = INITIAL_STICKER_CENTERS;
       
       for (let i = 0; i < 36; i++) {
           // Find the matching position in init
@@ -373,15 +401,21 @@ export function Pyraminx() {
   useEffect(() => {
     const handleSolve = () => {
       if (piecesStateRef.current.history && piecesStateRef.current.history.length === 0) return;
+      if (solveIntervalRef.current) {
+        clearInterval(solveIntervalRef.current);
+        solveIntervalRef.current = null;
+      }
       setIsSolving(true);
       let step = piecesStateRef.current.history.length - 1;
       
-      const interval = setInterval(() => {
+      solveIntervalRef.current = setInterval(() => {
         if (!animRef.current) {
           if (step < 0) {
-            clearInterval(interval);
+            if (solveIntervalRef.current) {
+              clearInterval(solveIntervalRef.current);
+              solveIntervalRef.current = null;
+            }
             setIsSolving(false);
-            // setHistory([]); DO NOT CLEAR HISTORY SO SUCCESS WINDOW APPEARS
             window.dispatchEvent(new CustomEvent('pyr-solved'));
             return;
           }
@@ -390,15 +424,20 @@ export function Pyraminx() {
           executeMove(invMove, false);
           step--;
         }
-      }, 100); // 100ms looks better for animation
+      }, 100);
     };
 
     const handleScramble = () => {
       if (animRef.current) return;
+      if (solveIntervalRef.current) {
+        clearInterval(solveIntervalRef.current);
+        solveIntervalRef.current = null;
+      }
       setHistory([]);
       const possibleMoves = ['U', "U'", 'u', "u'", 'L', "L'", 'l', "l'", 'R', "R'", 'r', "r'", 'B', "B'", 'b', "b'"];
       
-      let st = [...piecesStateRef.current.pieces];
+      // Всегда перемешиваем от исходного собранного состояния, чтобы handleSolve гарантированно собирал пирамидку
+      let st = initialPieces.map(p => ({ ...p, quaternion: p.quaternion.clone() }));
       const newHistory = [];
       
       for (let i = 0; i < 15; i++) {
@@ -459,6 +498,11 @@ export function Pyraminx() {
     };
 
     const handleReset = () => {
+      if (solveIntervalRef.current) {
+        clearInterval(solveIntervalRef.current);
+        solveIntervalRef.current = null;
+      }
+      animRef.current = null;
       setPiecesState(initialPieces);
       setHistory([]);
       setIsSolving(false);
@@ -484,7 +528,8 @@ export function Pyraminx() {
             const keys = ['U', 'B', 'R', 'L'];
             let baseKey = keys[drag.lockedAxis.axisIdx];
             if (drag.lockedAxis.layer === 'tip') baseKey = baseKey.toLowerCase();
-            moveStr = snaps > 0 ? baseKey : baseKey + "'";
+            // В executeMove положительный угол (dir = 1) соответствует штриху ('), отрицательный — обычному ходу
+            moveStr = snaps > 0 ? baseKey + "'" : baseKey;
          }
          animRef.current = {
            activePieces: getBlockPieces(drag.lockedAxis.axisIdx, drag.lockedAxis.layer),
@@ -541,11 +586,9 @@ export function Pyraminx() {
         setHistory(historySeq);
         piecesStateRef.current.history = historySeq;
         
-        // Disable paint mode in store
-          useCubeStore.getState().setCubeFromSolveAlgorithm(moves);
-          useCubeStore.setState({ isPaintMode: false }); 
+        // Выключаем режим раскраски без перезаписи состояния кубика 3x3
+        useCubeStore.setState({ isPaintMode: false }); 
         
-        // setTimeout(() => handleSolve(), 50);
         return;
       }
       handleSolve();
@@ -558,8 +601,13 @@ export function Pyraminx() {
     window.addEventListener('pyr-move', handlePyrMove);
     window.addEventListener('pointermove', handlePointerMove);
     window.addEventListener('pointerup', handlePointerUp);
+    window.addEventListener('pointercancel', handlePointerUp);
     
     return () => {
+      if (solveIntervalRef.current) {
+        clearInterval(solveIntervalRef.current);
+        solveIntervalRef.current = null;
+      }
       window.removeEventListener('pyr-solve', handleSolve);
       window.removeEventListener('pyr-solve-paint', handleSolvePaint);
       window.removeEventListener('pyr-scramble', handleScramble);
@@ -567,6 +615,7 @@ export function Pyraminx() {
       window.removeEventListener('pyr-move', handlePyrMove);
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
     };
   }, []);
 
