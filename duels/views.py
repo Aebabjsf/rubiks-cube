@@ -1,12 +1,14 @@
 import random
 import string
+import time
+from django.db.models import F
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import permissions, status
 from profiles.models import Profile
 from .models import DuelMatch
 from .utils import generate_wca_scramble
-from .consumers import ROOMS
+from .consumers import ROOMS, MAX_ACTIVE_ROOMS, prune_stale_rooms
 
 
 def generate_room_code():
@@ -50,8 +52,15 @@ class DuelRoomListCreateView(APIView):
         })
 
     def post(self, request):
+        prune_stale_rooms()
+        if len(ROOMS) >= MAX_ACTIVE_ROOMS:
+            return Response(
+                {'error': 'Достигнут лимит активных комнат. Попробуйте позже.'},
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
         room_code = generate_room_code()
-        while room_code in ROOMS:
+        while room_code in ROOMS or DuelMatch.objects.filter(room_code=room_code).exists():
             room_code = generate_room_code()
 
         scramble = generate_wca_scramble()
@@ -60,6 +69,9 @@ class DuelRoomListCreateView(APIView):
             'scramble': scramble,
             'status': 'waiting',
             'winner': None,
+            'created_at': time.monotonic(),
+            'started_at': None,
+            'round': 1,
         }
 
         return Response({
@@ -74,21 +86,22 @@ class DuelLeaderboardView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def get(self, request):
-        # Получаем топ 50 профилей по рейтингу Elo
+        # Получаем топ 50 профилей по рейтингу Elo (NULL best_single_time всегда в конце)
         profiles = Profile.objects.select_related('user').order_by(
-            '-elo_rating', 
-            '-duels_won', 
-            'best_single_time'
+            '-elo_rating',
+            '-duels_won',
+            F('best_single_time').asc(nulls_last=True),
         )[:50]
 
         leaderboard = []
         for idx, p in enumerate(profiles, start=1):
+            avatar_url = request.build_absolute_uri(p.avatar.url) if p.avatar else None
             leaderboard.append({
                 'rank': idx,
                 'id': p.id,
                 'username': p.user.username,
                 'nickname': p.nickname or p.user.username,
-                'avatar': p.avatar.url if p.avatar else None,
+                'avatar': avatar_url,
                 'wca_id': p.wca_id or None,
                 'elo_rating': p.elo_rating,
                 'peak_elo': p.peak_elo,

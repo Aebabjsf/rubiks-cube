@@ -39,7 +39,7 @@ def verify_solve(time_sec: float | None, moves_count: int = 0, scramble: str = "
         }
 
     # 3. Проверка на число ходов
-    if moves_count < 8 and time_sec < 15.0:
+    if moves_count < 8:
         return {
             "verified": False,
             "status": "TOO_FEW_MOVES",

@@ -12,11 +12,14 @@ SECRET_KEY = os.environ.get(
     'django-insecure-rubiks-world-key-for-development-and-coursework',
 )
 
-DEBUG = os.environ.get('DEBUG', '1').lower() in ('1', 'true', 'yes', 'on')
+DEBUG = os.environ.get(
+    'DEBUG',
+    '0' if os.environ.get('RENDER') or os.environ.get('DATABASE_URL') else '1',
+).lower() in ('1', 'true', 'yes', 'on')
 
 ALLOWED_HOSTS = [
     host.strip()
-    for host in os.environ.get('ALLOWED_HOSTS', '*').split(',')
+    for host in os.environ.get('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',')
     if host.strip()
 ]
 
@@ -115,6 +118,14 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': (
         'rest_framework.permissions.IsAuthenticated',
     ),
+    'DEFAULT_THROTTLE_CLASSES': (
+        'rest_framework.throttling.AnonRateThrottle',
+        'rest_framework.throttling.UserRateThrottle',
+    ),
+    'DEFAULT_THROTTLE_RATES': {
+        'anon': '60/minute',
+        'user': '180/minute',
+    },
 }
 
 SIMPLE_JWT = {
@@ -125,9 +136,17 @@ SIMPLE_JWT = {
     'AUTH_HEADER_TYPES': ('Bearer',),
 }
 
-# CORS Configuration
-CORS_ALLOW_ALL_ORIGINS = True
-CORS_ALLOW_CREDENTIALS = True
+# CORS Configuration (JWT передаётся через Authorization: Bearer, куки не требуются)
+CORS_ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get(
+        'CORS_ALLOWED_ORIGINS',
+        'http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173',
+    ).split(',')
+    if origin.strip()
+]
+CORS_ALLOW_ALL_ORIGINS = False
+CORS_ALLOW_CREDENTIALS = False
 
 # Internationalization
 LANGUAGE_CODE = 'ru-ru'

@@ -1,4 +1,6 @@
+import re
 import urllib.request
+import urllib.error
 import json
 from rest_framework import generics, status, permissions
 from rest_framework.response import Response
@@ -12,6 +14,8 @@ from .serializers import (
     ProfileSerializer,
     UserSettingsSerializer,
 )
+
+WCA_ID_PATTERN = re.compile(r'^\d{4}[A-Z]{4}\d{2}$')
 
 
 class RegisterView(generics.CreateAPIView):
@@ -73,6 +77,12 @@ class WCAInfoView(APIView):
 
     def get(self, request, wca_id):
         wca_id = wca_id.strip().upper()
+        if not WCA_ID_PATTERN.match(wca_id):
+            return Response(
+                {"error": "Неверный формат WCA ID. Пример корректного: 2018PARK01."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         url = f"https://www.worldcubeassociation.org/api/v0/persons/{wca_id}"
         
         req = urllib.request.Request(
@@ -105,6 +115,10 @@ class WCAInfoView(APIView):
                             "average": format_time(average_time),
                         }
                     })
+                return Response(
+                    {"error": f"Неожиданный ответ WCA API: {response.status}"},
+                    status=status.HTTP_502_BAD_GATEWAY,
+                )
         except urllib.error.HTTPError as e:
             if e.code == 404:
                 return Response(
@@ -115,8 +129,8 @@ class WCAInfoView(APIView):
                 {"error": f"Ошибка запроса к WCA API: {e.code}"}, 
                 status=status.HTTP_502_BAD_GATEWAY
             )
-        except Exception as e:
+        except Exception:
             return Response(
-                {"error": f"Не удалось соединиться с WCA: {str(e)}"}, 
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                {"error": "Не удалось соединиться с сервисом WCA. Попробуйте позже."}, 
+                status=status.HTTP_502_BAD_GATEWAY
             )
