@@ -7,7 +7,6 @@ import { OrbitControls } from '@react-three/drei';
 import { useCubeStore } from '../store/cubeStore';
 import { useAuthStore } from '../store/authStore';
 import { playVictorySound } from '../utils/audio';
-import type { Cubie } from '../store/cubeStore';
 import * as THREE from 'three';
 import { RoundedBox } from '@react-three/drei';
 import { boxArgs, stickerGeometry, materials } from '../utils/cubeStyles';
@@ -441,25 +440,6 @@ export function Simulation() {
 
   const containerRef = useRef<HTMLDivElement>(null);
   const orbitRef = useRef<any>(null);
-    useEffect(() => {
-      if (orbitRef.current) {
-        orbitRef.current.mouseButtons = {
-          LEFT: null, // Left click does nothing for camera
-          MIDDLE: THREE.MOUSE.ROTATE, // Middle click rotates camera
-          RIGHT: THREE.MOUSE.ROTATE  // Right click rotates camera
-        };
-      }
-    }, []);
-
-
-  // Хак для TrackballControls: перехватываем событие на этапе погружения (capture),
-  // и если это клик колесиком (button=1), подменяем его на левый клик (button=0).
-  // Это позволяет обойти жесткую привязку TrackballControls к левой кнопке.
-  useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-
-    }, []);
 
   const resetCamera = () => {
     if (orbitRef.current) {

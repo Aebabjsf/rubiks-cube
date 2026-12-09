@@ -41,37 +41,31 @@ export function CubeIcon({ U, F, R, type = '3x3' }: { U: string, F: string, R: s
   const dx = 17.32;
   const dy = 10;
 
-  // Mirror icon: flat cube, no position offsets - use shading to show solved/scrambled
-  const getMirrorOffset = (_face: string, _r: number, _c: number, _char: string) => ({ x: 0, y: 0 });
-
-  const getTopTile = (r: number, c: number, ch: string) => {
+  const getTopTile = (r: number, c: number) => {
     const ox = is2x2 ? dx : 0;
     const oy = is2x2 ? -dy : 0;
-    const mo = getMirrorOffset('U', r, c, ch);
-    const x = c * dx - r * dx + ox + mo.x;
-    const y = c * dy + r * dy + 4 + oy + mo.y;
+    const x = c * dx - r * dx + ox;
+    const y = c * dy + r * dy + 4 + oy;
     return `${x},${y} ${x+dx},${y+dy} ${x},${y+2*dy} ${x-dx},${y+dy}`;
   };
 
-  const getFrontTile = (r: number, c: number, ch: string) => {
+  const getFrontTile = (r: number, c: number) => {
     const ox = is2x2 ? dx : 0;
     const oy = is2x2 ? -dy : 0;
-    const mo = getMirrorOffset('F', r, c, ch);
-    const x = -size * dx + c * dx + ox + mo.x;
-    const y = size * dy + c * dy + r * (2 * dy) + 4 + oy + mo.y;
+    const x = -size * dx + c * dx + ox;
+    const y = size * dy + c * dy + r * (2 * dy) + 4 + oy;
     return `${x},${y} ${x+dx},${y+dy} ${x+dx},${y+dy+2*dy} ${x},${y+2*dy}`;
   };
 
-  const getRightTile = (r: number, c: number, ch: string) => {
+  const getRightTile = (r: number, c: number) => {
     const ox = is2x2 ? dx : 0;
     const oy = is2x2 ? -dy : 0;
-    const mo = getMirrorOffset('R', r, c, ch);
-    const x = c * dx + ox + mo.x;
-    const y = size * 2 * dy - c * dy + r * (2 * dy) + 4 + oy + mo.y;
+    const x = c * dx + ox;
+    const y = size * 2 * dy - c * dy + r * (2 * dy) + 4 + oy;
     return `${x},${y} ${x+dx},${y-dy} ${x+dx},${y-dy+2*dy} ${x},${y+2*dy}`;
   };
 
-  const renderFace = (colors: string, getPolygon: (r: number, c: number, ch: string) => string) => {
+  const renderFace = (colors: string, getPolygon: (r: number, c: number) => string) => {
     const indices = is2x2 ? [0, 2, 6, 8] : [0, 1, 2, 3, 4, 5, 6, 7, 8];
     return indices.map((idx, i) => {
       const ch = colors[idx] || 'X';
@@ -89,7 +83,7 @@ export function CubeIcon({ U, F, R, type = '3x3' }: { U: string, F: string, R: s
         fill = colorMap[ch] || colorMap.X;
       }
       return (
-        <polygon key={i} points={getPolygon(row, col, ch)} fill={fill}
+        <polygon key={i} points={getPolygon(row, col)} fill={fill}
           stroke={type === 'mirror' ? (ch === 'S' ? '#999' : '#222') : '#1a1a1a'}
           strokeWidth={type === 'mirror' ? (ch === 'S' ? '1.5' : '2.5') : '3'}
           strokeLinejoin="round" />

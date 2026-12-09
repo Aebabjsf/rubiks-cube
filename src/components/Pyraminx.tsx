@@ -277,7 +277,6 @@ export function Pyraminx() {
 
   const [piecesState, setPiecesState] = useState(initialPieces);
   const [history, setHistory] = useState<any[]>([]);
-  const [isSolving, setIsSolving] = useState(false);
 
   const animRef = useRef<any>(null);
   const dragRef = useRef<any>(null);
@@ -405,7 +404,6 @@ export function Pyraminx() {
         clearInterval(solveIntervalRef.current);
         solveIntervalRef.current = null;
       }
-      setIsSolving(true);
       let step = piecesStateRef.current.history.length - 1;
       
       solveIntervalRef.current = setInterval(() => {
@@ -415,7 +413,6 @@ export function Pyraminx() {
               clearInterval(solveIntervalRef.current);
               solveIntervalRef.current = null;
             }
-            setIsSolving(false);
             window.dispatchEvent(new CustomEvent('pyr-solved'));
             return;
           }
@@ -505,7 +502,6 @@ export function Pyraminx() {
       animRef.current = null;
       setPiecesState(initialPieces);
       setHistory([]);
-      setIsSolving(false);
     };
 
     const handlePyrMove = (e: any) => {

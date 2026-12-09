@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { 
@@ -16,18 +16,14 @@ import {
   WifiOff,
   Bot,
   AlertTriangle,
-  Play,
   Sparkles,
   TrendingUp,
   TrendingDown,
-  Award,
-  Medal,
-  CheckCircle2,
   AlertOctagon
 } from 'lucide-react';
 import { useAuthStore } from '../store/authStore';
 import { API_BASE_URL } from '../utils/api';
-import { DuelSocketClient, type DuelRoomState, type DuelPlayer } from '../utils/duelSocket';
+import { DuelSocketClient, type DuelRoomState } from '../utils/duelSocket';
 import { playCubeClick, playVictorySound } from '../utils/audio';
 import { DuelCubeCanvas, getSolvingMoves } from '../components/DuelCubeCanvas';
 

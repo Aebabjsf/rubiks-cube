@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { OrbitControls, RoundedBox } from '@react-three/drei';
+import { OrbitControls } from '@react-three/drei';
 import * as THREE from 'three';
 import { stickerGeometry } from '../utils/cubeStyles';
 import { playCubeClick } from '../utils/audio';
@@ -21,13 +21,8 @@ const _scratchBasePos = new THREE.Vector3();
 const _scratchBaseQuat = new THREE.Quaternion();
 const _scratchAxisVec = new THREE.Vector3();
 const _scratchQ = new THREE.Quaternion();
-const _dragNormal = new THREE.Vector3();
-const _dragPlane = new THREE.Plane();
-const _raycaster = new THREE.Raycaster();
-const _targetPoint = new THREE.Vector3();
 
-// Размер пластикового бокса 0.96 (как в 3D симуляции), отступ наклейки 0.486
-const CUBIE_BOX_ARGS: [number, number, number] = [0.96, 0.96, 0.96];
+// Отступ наклейки от центра пластикового бокса 0.96
 const STICKER_OFFSET = 0.486;
 
 // Единая общая геометрия кубика для максимального FPS и устранения нагрузки на GPU

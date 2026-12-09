@@ -408,7 +408,6 @@ export function PyraminxViewer({ algo }: { algo: string, step?: number, name?: s
         const pieces = getActivePieces(axisIdx, layer, currentPieces);
         
         const rotQuat = new THREE.Quaternion().setFromAxisAngle(AXES[axisIdx], (Math.PI * 2 / 3) * dir);
-        const rotMat = new THREE.Matrix4().makeRotationFromQuaternion(rotQuat);
         
         currentPieces = currentPieces.map((p: any) => {
            if (pieces.includes(p.logicalId)) {
@@ -479,7 +478,6 @@ export function PyraminxViewer({ algo }: { algo: string, step?: number, name?: s
        
        if (finished) {
            const rotQuat = new THREE.Quaternion().setFromAxisAngle(AXES[anim.axisIdx], anim.targetAngle);
-           const rotMat = new THREE.Matrix4().makeRotationFromQuaternion(rotQuat);
            
            setPiecesState((prev: any) => {
                const next = prev.map((p: any) => {
